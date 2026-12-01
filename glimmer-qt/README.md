@@ -77,6 +77,9 @@ Behaviour:
 - **Values set by a render never re-enter a handler.** Every programmatic write
   runs under a `QSignalBlocker`, so the setter-fires-signal loop that the GTK
   backend has to suppress by hand can't happen.
+- **Handlers can change on any render.** Each event is connected once and
+  calls whatever handler the latest render gave, so `:on-click (when ok? f)`
+  works.
 - **Controlled values compare old with new props.** An entry's `:text` is set
   only when the prop changes, so a re-render never clobbers typing.
 - **Adding widgets.** `glimmer-qt.widget/register!` adds a tag:

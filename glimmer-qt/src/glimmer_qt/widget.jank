@@ -53,8 +53,9 @@
 (defn register!
   "Add or replace the spec for `tag`: {:ctor (fn [] boxed QWidget*) :props {k [setter
   default]} :events {:on-x (fn [widget f])} :container? bool}, where a setter is
-  (fn [widget value]) and `ptr` gives a widget's QWidget*. The registry is
-  open, so an app can add widgets of its own."
+  (fn [widget value]) and `ptr` gives a widget's QWidget*. An event's fn connects
+  the Qt signal to `f` once, at creation. The registry is open, so an app can
+  add widgets of its own."
   [tag spec]
   (swap! registry assoc tag spec)
   tag)
@@ -87,27 +88,36 @@
   (or (get @registry tag)
       (throw (ex-info (str "glimmer-qt: unknown tag " tag) {:tag tag}))))
 
-(defn- set-props! [tag w props]
-  (let [setters (:props (spec! tag))]
-    (doseq [[k v] props
-            :when (not (ui/handler-key? k))]
-      (if-let [[setter] (get setters k)]
-        (setter w v)
-        (throw (ex-info (str "glimmer-qt: " tag " has no prop " k) {:tag tag :prop k}))))))
+(defn- set-props!
+  "Apply `props` to `w`: run each prop's setter, and point each :on-* event at
+  its new handler (nil disconnects nothing, it just does nothing)."
+  [tag w props]
+  (let [{setters :props events :events} (spec! tag)]
+    (doseq [[k v] props]
+      (if (ui/handler-key? k)
+        (if (contains? events k)
+          (swap! (:handlers w) assoc k v)
+          (throw (ex-info (str "glimmer-qt: " tag " has no event " k) {:tag tag :event k})))
+        (if-let [[setter] (get setters k)]
+          (setter w v)
+          (throw (ex-info (str "glimmer-qt: " tag " has no prop " k) {:tag tag :prop k})))))))
 
 ;; --- the backend contract -----------------------------------------------------
 (defn create!
-  "Construct the widget for `tag`, apply `props`, and connect each :on-* handler
-  once. glimmer hands over stable trampolines, so later renders' handlers apply."
+  "Construct the widget for `tag` and apply `props`. Every event the tag has is
+  connected once, to a dispatcher that calls the handler the latest render
+  gave, so a handler may appear, change or go away on any render."
   [tag props]
   (let [{:keys [ctor events]} (spec! tag)
-        w {:tag tag :ptr (ctor) :handlers (atom {})}]
-    (doseq [[k f] props
-            :when (and (ui/handler-key? k) (fn? f))]
-      (if-let [connect! (get events k)]
-        (do (swap! (:handlers w) assoc k f)
-            (connect! w f))
-        (throw (ex-info (str "glimmer-qt: " tag " has no event " k) {:tag tag :event k}))))
+        handlers (atom {})
+        ;; kept on the widget: Qt holds them in memory the GC doesn't scan
+        dispatchers (into {} (for [k (keys events)]
+                               [k (fn [& args]
+                                    (when-let [h (get @handlers k)]
+                                      (apply h args)))]))
+        w {:tag tag :ptr (ctor) :handlers handlers :dispatchers dispatchers}]
+    (doseq [[k connect!] events]
+      (connect! w (get dispatchers k)))
     (set-props! tag w props)
     w))
 
@@ -121,9 +131,8 @@
   [tag w old-props new-props]
   (let [setters (:props (spec! tag))
         dropped (for [k (keys old-props)
-                      :when (and (not (contains? new-props k))
-                                 (not (ui/handler-key? k)))]
-                  [k (second (get setters k))])]
+                      :when (not (contains? new-props k))]
+                  [k (when-not (ui/handler-key? k) (second (get setters k)))])]
     (set-props! tag w (into (b/changed-props old-props new-props) dropped))))
 
 (defn- container! [tag]

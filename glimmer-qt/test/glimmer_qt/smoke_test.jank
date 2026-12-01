@@ -3,7 +3,9 @@
   through Qt's signals, and assertions read the widgets back. Headless with
   QT_QPA_PLATFORM=offscreen. Build and run with ./run-tests."
   (:require [glimmer.core :as ui]
+            [glimmer.ratom :as r]
             [glimmer-qt.core :as qt]
+            [glimmer-qt.widget :as w]
             [glimmer-qt.automation :as a]
             [glimmer-qt.counter :as counter]
             [glimmer-qt.hello :as hello]
@@ -77,6 +79,25 @@
                  ["Drive Qt from jank" "Write the README"]
                  [(a/text "done-2") (a/text "done-4")])
          #(check "deleted row's widget is gone" false (a/exists? "done-1"))])
+
+  (let [handler (r/atom nil) clicks (atom [])]
+    (app! "events" (fn [] [:button {:id "b" :label "b" :on-click @handler}])
+          [#(a/click! "b")
+           #(check "no handler yet: nothing happens" [] @clicks)
+           #(reset! handler (fn [] (swap! clicks conj :first)))
+           #(a/click! "b")
+           #(check "a handler added by a later render fires" [:first] @clicks)
+           #(reset! handler nil)
+           #(a/click! "b")
+           #(check "a dropped handler stops firing" [:first] @clicks)
+           #(reset! handler (fn [] (swap! clicks conj :again)))
+           #(a/click! "b")
+           #(check "and a re-added one fires again" [:first :again] @clicks)
+           #(check "an unknown event in a later render throws" true
+                   (let [b (w/create! :button {})]
+                     (try (w/patch-props! :button b {} {:on-bogus (fn [])}) false
+                          (catch cpp/jank.runtime.object_ref _ true)
+                          (finally (w/dispose! b)))))]))
 
   (println "scheduling")
   ;; The first run quits at once, leaving its 500 ms backstop timer queued.
