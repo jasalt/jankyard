@@ -110,8 +110,11 @@
           ;; src is always a reactive cell (cursor flattens to its root), so write
           ;; back through the contract rather than the public dispatcher.
           :reset! (fn [c v]
-                    (let [src (:src c)]
-                      (-reset! src (assoc-in (-value src) (:path c) v))))
+                    (let [src (:src c) path (:path c)]
+                      (if (atomic-swap? src)
+                        (-swap! src #(assoc-in % path v))
+                        (-reset! src (assoc-in (-value src) path v)))
+                      v))
           :swap! (fn [c f]
                    (let [src (:src c) path (:path c)]
                      (if (atomic-swap? src)

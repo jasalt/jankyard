@@ -62,9 +62,21 @@
         a (durable-atom :m db {:count 0})
         c (cursor a [:count])]
     (is (= 0 @c))
-    (reset! c 9)
+    (is (= 9 (reset! c 9)))
     (is (= 9 @c))
     (is (= 9 (get-in @db [:m :count])) "a cursor write persists through to the database")))
+
+(deftest cursor-reset-uses-the-atomic-source-update
+  ;; The source supplies a newer sibling at commit time than a separate read
+  ;; would have seen. The cursor must patch that map, not replace it.
+  (let [state (clojure.core/atom {:sibling :old})
+        src (r/cell (merge r/watch-set-impl
+                           {:value (fn [_] @state)
+                            :reset! (fn [_ v] (reset! state v))
+                            :swap! (fn [_ f] (swap! state #(f (assoc % :sibling :new))))})
+                    {:watches (clojure.core/atom #{})})]
+    (is (= 1 (reset! (cursor src [:leaf]) 1)))
+    (is (= {:sibling :new :leaf 1} @state))))
 
 (deftest unwatch-removes-a-durable-atom-watcher
   (let [db (clojure.core/atom {})

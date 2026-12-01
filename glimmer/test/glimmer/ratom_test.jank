@@ -75,7 +75,7 @@
   (let [a (atom {:name "jolt" :count 0})
         c (cursor a [:count])]
     (is (= 0 @c))
-    (reset! c 7)
+    (is (= 7 (reset! c 7)))
     (is (= 7 @c))
     (is (= 7 (:count @a)) "writing the cursor updates the source path")
     (swap! c inc)
