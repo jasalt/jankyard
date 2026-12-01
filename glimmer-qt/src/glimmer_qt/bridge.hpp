@@ -19,6 +19,7 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <exception>
 #include <iostream>
 
 namespace glimmer_qt
@@ -28,9 +29,17 @@ namespace glimmer_qt
   inline int argc{ 1 };
   inline char arg0[]{ "glimmer-qt" };
   inline char *argv[]{ arg0, nullptr };
-  /* The first jank exception a callback threw. A function-local static, so it is
-   * initialized after jank's globals, and in static storage, which the GC scans. */
-  inline object_ref &pending_error()
+  /* The first exception a callback threw, of any type, rethrown once the loop
+   * returns. Function-local statics, so they are initialized after jank's
+   * globals. exception_ptr storage isn't scanned by the GC, so a thrown jank
+   * value is also kept here, in static storage, which is. */
+  inline std::exception_ptr &pending_exception()
+  {
+    static std::exception_ptr e;
+    return e;
+  }
+
+  inline object_ref &pending_value()
   {
     static object_ref e{ jank::runtime::jank_nil };
     return e;
@@ -49,6 +58,8 @@ namespace glimmer_qt
     return h;
   }
 
+  /* Run a callback from Qt. Nothing may unwind through Qt's event loop: an
+   * exception, jank value or jank runtime error alike, ends the loop instead. */
   template <typename F>
   void guard(F &&f)
   {
@@ -56,23 +67,42 @@ namespace glimmer_qt
     {
       f();
     }
-    catch(object_ref const &e)
+    catch(...)
     {
-      if(pending_error().is_nil())
+      std::string what{ "unknown exception" };
+      try
       {
-        pending_error() = e;
+        throw;
       }
-      std::cerr << "glimmer-qt: handler threw "
-                << jank::runtime::to_code_string(e).c_str() << std::endl;
+      catch(object_ref const &e)
+      {
+        if(!pending_exception()) pending_value() = e;
+        what = jank::runtime::to_code_string(e).c_str();
+      }
+      catch(jank::error_ref const &e)
+      {
+        what = e->message.c_str();
+      }
+      catch(std::exception const &e)
+      {
+        what = e.what();
+      }
+      catch(...)
+      {
+      }
+      if(!pending_exception()) pending_exception() = std::current_exception();
+      std::cerr << "glimmer-qt: callback threw " << what << std::endl;
       app()->exit(1);
     }
   }
 
-  inline object_ref take_error()
+  /* Rethrow what a callback threw during the loop, if anything. */
+  inline void rethrow_pending()
   {
-    auto const e{ pending_error() };
-    pending_error() = jank::runtime::jank_nil;
-    return e;
+    auto const e{ pending_exception() };
+    pending_exception() = nullptr;
+    pending_value() = jank::runtime::jank_nil;
+    if(e) std::rethrow_exception(e);
   }
 
   inline object_ref str(QString const &s)

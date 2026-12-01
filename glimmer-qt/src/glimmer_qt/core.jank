@@ -71,8 +71,7 @@
       (when auto-quit-ms (later! auto-quit-ms quit!))
       (reset! b/loop-running? true)
       (let [result (cpp/QApplication.exec)]
-        (when-let [e (cpp/glimmer_qt.take_error)]
-          (throw e))
+        (cpp/glimmer_qt.rethrow_pending)
         (when-not (zero? result)
           (throw (ex-info "Qt event loop failed." {:exit-code result}))))
       (finally
