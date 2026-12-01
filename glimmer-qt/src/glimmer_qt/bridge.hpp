@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QBoxLayout>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMetaObject>
@@ -137,6 +138,25 @@ namespace glimmer_qt
   inline QWidget *check() { return new QCheckBox{ holder() }; }
   inline QWidget *slider() { return new QSlider{ Qt::Horizontal, holder() }; }
   inline QWidget *progress() { return new QProgressBar{ holder() }; }
+  inline QWidget *combo() { return new QComboBox{ holder() }; }
+
+  inline void combo_clear(QWidget * const w)
+  {
+    QSignalBlocker const block{ w };
+    static_cast<QComboBox *>(w)->clear();
+  }
+
+  inline void combo_add(QWidget * const w, char const * const label)
+  {
+    QSignalBlocker const block{ w };
+    static_cast<QComboBox *>(w)->addItem(qstr(label));
+  }
+
+  inline void combo_select(QWidget * const w, int const index)
+  {
+    QSignalBlocker const block{ w };
+    static_cast<QComboBox *>(w)->setCurrentIndex(index);
+  }
 
   inline QWidget *spacer()
   {
@@ -311,6 +331,13 @@ namespace glimmer_qt
                      [f] { guard([&] { f.call(); }); });
   }
 
+  /* activated: a user's choice only, not a programmatic change */
+  inline void on_activated(QWidget * const w, object_ref const f)
+  {
+    QObject::connect(static_cast<QComboBox *>(w), &QComboBox::activated,
+                     [f](int const i) { guard([&] { f.call(jank::runtime::make_box(i)); }); });
+  }
+
   inline void on_value(QWidget * const w, object_ref const f)
   {
     QObject::connect(static_cast<QSlider *>(w), &QSlider::valueChanged,
@@ -339,6 +366,18 @@ namespace glimmer_qt
     return e;
   }
 
+  inline bool choose(QWidget * const w, int const index)
+  {
+    auto * const c{ qobject_cast<QComboBox *>(w) };
+    if(c && index >= 0 && index < c->count())
+    {
+      c->setCurrentIndex(index);
+      emit c->activated(index);
+      return true;
+    }
+    return false;
+  }
+
   inline bool press_return(QWidget * const w)
   {
     auto * const e{ qobject_cast<QLineEdit *>(w) };
@@ -351,6 +390,7 @@ namespace glimmer_qt
     if(auto * const x = qobject_cast<QLabel *>(w)) return str(x->text());
     if(auto * const x = qobject_cast<QAbstractButton *>(w)) return str(x->text());
     if(auto * const x = qobject_cast<QLineEdit *>(w)) return str(x->text());
+    if(auto * const x = qobject_cast<QComboBox *>(w)) return str(x->currentText());
     return jank::runtime::jank_nil;
   }
 
@@ -358,6 +398,7 @@ namespace glimmer_qt
   {
     if(auto * const x = qobject_cast<QAbstractSlider *>(w)) return jank::runtime::make_box(x->value());
     if(auto * const x = qobject_cast<QProgressBar *>(w)) return jank::runtime::make_box(x->value());
+    if(auto * const x = qobject_cast<QComboBox *>(w)) return jank::runtime::make_box(x->currentIndex());
     return jank::runtime::jank_nil;
   }
 

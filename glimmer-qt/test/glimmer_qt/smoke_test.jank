@@ -149,6 +149,19 @@
                    (try (a/type! "label" "x") nil
                         (catch cpp/jank.runtime.object_ref e (ex-message e))))]))
 
+  (let [items (r/atom ["a" "b" "c"]) chosen (r/atom 1) picks (atom [])]
+    (app! "combo" (fn [] [:combo {:id "c" :items @items :selected @chosen
+                                  :on-select #(do (swap! picks conj %) (reset! chosen %))}])
+          [#(check "items and selection" ["b" 1] [(a/text "c") (a/value "c")])
+           #(a/choose! "c" 2)
+           #(check "a user's choice is reported" [2] @picks)
+           #(check "and shown" "c" (a/text "c"))
+           #(reset! chosen 0)
+           #(check "a render's selection" "a" (a/text "c"))
+           #(check "doesn't report back" [2] @picks)
+           #(reset! items ["x" "y"])
+           #(check "new items keep the selected index" ["x" 0] [(a/text "c") (a/value "c")])]))
+
   (println "errors")
   ;; jank code can throw any of three exception types; none may unwind through Qt
   (doseq [[label handler expected] [["a thrown value" #(throw (ex-info "boom" {:from :handler}))

@@ -90,6 +90,17 @@
 (register! :progress {:ctor #(cpp/box (cpp/glimmer_qt.progress)) :props ranged
                       :together [:min :max :value]})
 (register! :spacer {:ctor #(cpp/box (cpp/glimmer_qt.spacer)) :props common})
+(register! :combo {:ctor #(cpp/box (cpp/glimmer_qt.combo))
+                   :props (merge common
+                                 {:items [(fn [w items]
+                                            (cpp/glimmer_qt.combo_clear (ptr w))
+                                            (doseq [item items]
+                                              (cpp/glimmer_qt.combo_add (ptr w) (str item))))
+                                          []]
+                                  :selected [#(cpp/glimmer_qt.combo_select (ptr %1) (cpp/cast cpp/int %2)) -1]})
+                   ;; replacing the items resets the selection
+                   :together [:items :selected]
+                   :events {:on-select #(cpp/glimmer_qt.on_activated (ptr %1) %2)}})
 
 (defn- spec! [tag]
   (or (get @registry tag)

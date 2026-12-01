@@ -64,6 +64,7 @@ test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 | `:check` | `:label` `:checked` | `:on-toggle` (checked?) |
 | `:slider` | `:min` `:max` `:value` | `:on-change` (value) |
 | `:progress` | `:min` `:max` `:value` | |
+| `:combo` | `:items` (labels) `:selected` (index) | `:on-select` (index) |
 | `:spacer` | | |
 
 Every tag also takes `:id` (Qt's objectName), `:tooltip`, `:sensitive`,

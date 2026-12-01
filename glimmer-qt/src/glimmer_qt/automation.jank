@@ -37,6 +37,10 @@
 
 (defn click! [id] (with-widget [w id] (acted! (cpp/glimmer_qt.click w) id "a button")))
 (defn type! [id s] (with-widget [w id] (acted! (cpp/glimmer_qt.type w (str s)) id "an entry")))
+(defn choose!
+  "Pick the item at `index` of a combo, as a user would."
+  [id index]
+  (with-widget [w id] (acted! (cpp/glimmer_qt.choose w (cpp/cast cpp/int index)) id "a combo with that item")))
 (defn press-return! [id] (with-widget [w id] (acted! (cpp/glimmer_qt.press_return w) id "an entry")))
 (defn text [id] (with-widget [w id] (cpp/glimmer_qt.text_of w)))
 (defn value [id] (with-widget [w id] (cpp/glimmer_qt.value_of w)))
