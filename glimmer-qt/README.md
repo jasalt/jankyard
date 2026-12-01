@@ -48,7 +48,7 @@ ported.
 src/glimmer_qt/core.jank        the backend map, event loop, later!, quit!
 src/glimmer_qt/widget.jank      tag specs: constructor, props, events
 src/glimmer_qt/bridge.hpp       the C++ half (included by the jank namespaces)
-src/glimmer_qt/automation.jank  find by :id, click, type, read text: for tests
+src/glimmer_qt/automation.jank  find by :id, click, type, read text, screenshot: for tests
 examples/glimmer_qt/            counter and hello (from upstream), todo
 test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 ```
@@ -130,7 +130,7 @@ uses `QT_QPA_PLATFORM=offscreen` unless the variable is already set:
 DISPLAY=:99 QT_QPA_PLATFORM=xcb ./run-tests     # e.g. under Xvfb
 ```
 
-Status: 67 of 67 smoke assertions pass, on `offscreen` and on `xcb` (Xvfb).
+Status: 68 of 68 smoke assertions pass, on `offscreen` and on `xcb` (Xvfb).
 Besides the examples, the smoke test covers handlers that come and go, range
 props, prop resets, failed creation, exceptions from handlers, scheduling
 across runs, style sheets, combos, scrolling lists and typing mid-text.

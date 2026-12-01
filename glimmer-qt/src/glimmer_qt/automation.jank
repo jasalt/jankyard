@@ -61,6 +61,14 @@
   (with-widget [w id] [(cpp/glimmer_qt.expands w true) (cpp/glimmer_qt.expands w false)]))
 (defn child-count [id] (with-widget [w id] (cpp/glimmer_qt.children_of w)))
 
+(defn screenshot!
+  "Save the running window as an image at `path` (PNG for a .png path).
+  Works on the offscreen platform too."
+  [path]
+  (when-not (cpp/glimmer_qt.grab (root) (str path))
+    (throw (ex-info (str "glimmer-qt: could not save a screenshot to " path) {:path path})))
+  nil)
+
 (defn unattached-count
   "How many widgets exist but were never attached to a window."
   []

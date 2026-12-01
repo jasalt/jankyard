@@ -462,6 +462,12 @@ namespace glimmer_qt
     return holder()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly).size();
   }
 
+  /* Save what w shows as an image file (the format by its extension). */
+  inline bool grab(QWidget * const w, char const * const path)
+  {
+    return w->grab().save(qstr(path));
+  }
+
   inline int children_of(QWidget * const w)
   {
     auto * const l{ layout(w) };

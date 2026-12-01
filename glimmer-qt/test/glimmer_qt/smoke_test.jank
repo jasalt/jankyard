@@ -51,7 +51,8 @@
          #(a/click! "decrement")
          #(check "one decrement" "Count: 2" (a/text "count"))
          #(a/click! "reset")
-         #(check "reset" "Count: 0" (a/text "count"))])
+         #(check "reset" "Count: 0" (a/text "count"))
+         #(check "a screenshot" nil (a/screenshot! "target/counter.png"))])
 
   (app! "hello" hello/app
         [#(check "initial greeting" "Hello, world!" (a/text "greeting"))
