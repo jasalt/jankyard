@@ -95,7 +95,9 @@ Behaviour:
    :container? bool}
   ```
 
-  `(w/ptr w)` gives a widget's `QWidget*`.
+  `(w/ptr w)` gives a widget's `QWidget*`. A `:container?` widget must have a
+  `QBoxLayout`, which holds its children; other kinds of container (a grid, a
+  scroll area) need their own child operations first.
 
 `ui/run` options: `:title`, `:width`, `:height`, `:on-ready` (a thunk run on the
 GUI thread once the window shows) and `:auto-quit-ms`. The app quits when its

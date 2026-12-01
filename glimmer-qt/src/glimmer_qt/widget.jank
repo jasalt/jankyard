@@ -56,8 +56,10 @@
   (fn [widget value]) and `ptr` gives a widget's QWidget*. An event's fn connects
   the Qt signal to `f` once, at creation. Props whose setters interact, like a
   range and the value it clamps, can be listed in :together: they are applied
-  after the others, in that order, and all of them whenever one changes. The
-  registry is open, so an app can add widgets of its own."
+  after the others, in that order, and all of them whenever one changes.
+  Children are added, moved and removed through the widget's layout, so a
+  :container? widget must have a QBoxLayout. The registry is open, so an app
+  can add widgets of its own."
   [tag spec]
   (swap! registry assoc tag spec)
   tag)
