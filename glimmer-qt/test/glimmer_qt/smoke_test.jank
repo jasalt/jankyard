@@ -22,18 +22,21 @@
 
 (defn- steps!
   "Run each step on the GUI thread, one loop iteration apart, so the re-render a
-  step causes has happened before the next one looks. Then quit."
-  [steps]
+  step causes has happened before the next one looks, counting them in `ran`.
+  Then quit."
+  [steps ran]
   (if-let [[step & more] (seq steps)]
-    (qt/later! (fn [] (step) (steps! more)))
+    (qt/later! (fn [] (step) (swap! ran inc) (steps! more ran)))
     (qt/later! qt/quit!)))
 
-(defn- app! [title root steps]
+(defn- app! [title root steps & {:keys [backstop-ms] :or {backstop-ms 10000}}]
   (println title)
-  (ui/run root :title title :width 400 :height 300
-          ;; a backstop, should a step never come back
-          :auto-quit-ms 10000
-          :on-ready #(steps! steps)))
+  (let [ran (atom 0)]
+    (ui/run root :title title :width 400 :height 300
+            ;; should a step never come back
+            :auto-quit-ms backstop-ms
+            :on-ready #(steps! steps ran))
+    (check (str title ": every step ran before the backstop") (count steps) @ran)))
 
 (defn- elapsed-ms [f]
   (let [t0 (#'clojure.core/current-time)]
