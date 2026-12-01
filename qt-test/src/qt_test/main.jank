@@ -1,0 +1,17 @@
+(ns qt-test.main
+  (:include "QApplication"
+            "QLabel"))
+
+; QApplication keeps references to argc/argv for its whole lifetime.
+(cpp/raw "static int qt_argc = 1;
+          static char qt_arg0[] = \"qt-test\";
+          static char *qt_argv[] = { qt_arg0, nullptr };")
+
+(defn -main [& args]
+  (let [app (cpp/QApplication. cpp/qt_argc cpp/qt_argv)
+        label (cpp/QLabel. (cpp/QString. "Hello from jank + Qt"))]
+    (.setWindowTitle label (cpp/QString. "qt-test"))
+    (.resize label 320 200)
+    (.show label)
+    ; Returns once the last window is closed.
+    (cpp/QApplication.exec)))
