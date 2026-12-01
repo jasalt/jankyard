@@ -122,7 +122,14 @@
            #(check "styled font differs" false (= (a/font "plain") (a/font "styled")))
            #(reset! on? false)
            #(check ":hexpand false puts the policy back" (a/expands? "plain") (a/expands? "styled"))
-           #(check "dropped font props revert" (a/font "plain") (a/font "styled"))]))
+           #(check "dropped font props revert" (a/font "plain") (a/font "styled"))
+           #(check "a style sheet" "" (a/style "styled"))]))
+
+  (let [style (r/atom "color: red")]
+    (app! "style" (fn [] [:vbox {:id "box" :style @style}])
+          [#(check "a style sheet applies" "color: red" (a/style "box"))
+           #(reset! style nil)
+           #(check "and a dropped one is cleared" "" (a/style "box"))]))
 
   (let [before (atom nil)
         fails? #(try (w/create! :label %) false

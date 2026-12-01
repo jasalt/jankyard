@@ -118,6 +118,8 @@ namespace glimmer_qt
   inline QWidget *box(bool const vertical)
   {
     auto * const w{ new QWidget{ holder() } };
+    /* so a :style background paints on a plain QWidget */
+    w->setAttribute(Qt::WA_StyledBackground);
     QBoxLayout * const l{ vertical ? static_cast<QBoxLayout *>(new QVBoxLayout{ w })
                                    : new QHBoxLayout{ w } };
     l->setContentsMargins(0, 0, 0, 0);
@@ -178,6 +180,11 @@ namespace glimmer_qt
   inline void set_default(QWidget * const w, bool const v)
   {
     static_cast<QPushButton *>(w)->setDefault(v);
+  }
+
+  inline void set_style(QWidget * const w, char const * const s)
+  {
+    w->setStyleSheet(qstr(s));
   }
 
   inline void set_placeholder(QWidget * const w, char const * const s)
@@ -358,6 +365,11 @@ namespace glimmer_qt
   {
     auto const p{ w->sizePolicy() };
     return (horizontal ? p.horizontalPolicy() : p.verticalPolicy()) == QSizePolicy::Expanding;
+  }
+
+  inline object_ref style_of(QWidget * const w)
+  {
+    return str(w->styleSheet());
   }
 
   inline object_ref font_of(QWidget * const w)

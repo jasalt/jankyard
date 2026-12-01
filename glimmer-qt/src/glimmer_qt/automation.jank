@@ -41,6 +41,7 @@
 (defn text [id] (with-widget [w id] (cpp/glimmer_qt.text_of w)))
 (defn value [id] (with-widget [w id] (cpp/glimmer_qt.value_of w)))
 (defn font [id] (with-widget [w id] (cpp/glimmer_qt.font_of w)))
+(defn style [id] (with-widget [w id] (cpp/glimmer_qt.style_of w)))
 (defn expands?
   "[horizontally? vertically?]"
   [id]
