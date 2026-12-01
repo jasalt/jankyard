@@ -44,6 +44,15 @@
 (defn press-return! [id] (with-widget [w id] (acted! (cpp/glimmer_qt.press_return w) id "an entry")))
 (defn text [id] (with-widget [w id] (cpp/glimmer_qt.text_of w)))
 (defn value [id] (with-widget [w id] (cpp/glimmer_qt.value_of w)))
+(defn cursor
+  "An entry's cursor position."
+  [id]
+  (with-widget [w id] (cpp/glimmer_qt.cursor_of w)))
+(defn insert!
+  "Type `s` into an entry at its cursor."
+  [id s]
+  (with-widget [w id] (acted! (cpp/glimmer_qt.insert w (str s)) id "an entry")))
+(defn move-cursor! [id position] (with-widget [w id] (cpp/glimmer_qt.set_cursor w (cpp/cast cpp/int position))) nil)
 (defn font [id] (with-widget [w id] (cpp/glimmer_qt.font_of w)))
 (defn style [id] (with-widget [w id] (cpp/glimmer_qt.style_of w)))
 (defn expands?

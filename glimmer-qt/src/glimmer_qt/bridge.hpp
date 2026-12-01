@@ -204,7 +204,12 @@ namespace glimmer_qt
     QSignalBlocker const block{ w };
     if(auto * const x = qobject_cast<QLabel *>(w)) x->setText(qstr(s));
     else if(auto * const x = qobject_cast<QAbstractButton *>(w)) x->setText(qstr(s));
-    else if(auto * const x = qobject_cast<QLineEdit *>(w)) x->setText(qstr(s));
+    /* setText moves the cursor to the end even for the same text, which would
+     * make the cursor jump while the user types in the middle */
+    else if(auto * const x = qobject_cast<QLineEdit *>(w))
+    {
+      if(x->text() != qstr(s)) x->setText(qstr(s));
+    }
   }
 
   inline void set_wrap(QWidget * const w, bool const v)
@@ -407,6 +412,25 @@ namespace glimmer_qt
     if(auto * const x = qobject_cast<QLineEdit *>(w)) return str(x->text());
     if(auto * const x = qobject_cast<QComboBox *>(w)) return str(x->currentText());
     return jank::runtime::jank_nil;
+  }
+
+  inline int cursor_of(QWidget * const w)
+  {
+    auto * const e{ qobject_cast<QLineEdit *>(w) };
+    return e ? e->cursorPosition() : -1;
+  }
+
+  inline void set_cursor(QWidget * const w, int const position)
+  {
+    if(auto * const e = qobject_cast<QLineEdit *>(w)) e->setCursorPosition(position);
+  }
+
+  /* Insert at the cursor, as typing does. */
+  inline bool insert(QWidget * const w, char const * const s)
+  {
+    auto * const e{ qobject_cast<QLineEdit *>(w) };
+    if(e) e->insert(qstr(s));
+    return e;
   }
 
   inline object_ref value_of(QWidget * const w)

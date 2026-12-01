@@ -172,6 +172,15 @@
            #(check "the new row is findable" "4" (a/text "row-4"))
            #(check "the removed one is gone" false (a/exists? "row-1"))]))
 
+  (let [text (r/atom "")]
+    (app! "typing" (fn [] [:entry {:id "e" :text @text :on-change #(reset! text %)}])
+          [#(a/type! "e" "abcd")
+           #(a/move-cursor! "e" 2)
+           ;; the change renders the typed text back; that must not move the cursor
+           #(a/insert! "e" "X")
+           #(check "typing in the middle" ["abXcd" "abXcd"] [@text (a/text "e")])
+           #(check "keeps the cursor where it was typing" 3 (a/cursor "e"))]))
+
   (println "errors")
   ;; jank code can throw any of three exception types; none may unwind through Qt
   (doseq [[label handler expected] [["a thrown value" #(throw (ex-info "boom" {:from :handler}))
