@@ -199,7 +199,7 @@
   realized or the timeout passes; anything else never blocks."
   [x timeout-ms timeout-val]
   (if (contains? blocking-types (type x))
-    (let [deadline (+ (#'clojure.core/current-time) (* timeout-ms 1000000))]
+    (let [deadline (+ (#'clojure.core/current-time) (* timeout-ms 1000000.0))]
       (loop []
         (cond
           (realized? x) (host-deref x)

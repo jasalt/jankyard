@@ -134,6 +134,11 @@
     (is (= :timed-out (deref (promise) 5 :timed-out))))
   (testing "a future that finishes in time returns its value"
     (is (= :done (deref (future :done) 500 :timed-out))))
+  (testing "a three-second deadline does not overflow before delivery"
+    (let [p (promise)
+          worker (future (#'clojure.core/sleep 100) (deliver p :ok))]
+      (is (= :ok (deref p 3000 :timed-out)))
+      @worker))
   (testing "a delivered promise returns its value"
     (let [p (promise)]
       (deliver p :ok)
