@@ -128,13 +128,19 @@
         fails? #(try (w/create! :label %) false
                      (catch cpp/jank.runtime.object_ref _ true)
                      (catch cpp/jank.error_ref _ true))]
-    (app! "failures" (fn [] [:label {:label "x"}])
+    (app! "failures" (fn [] [:label {:id "label" :label "x"}])
           [#(reset! before (a/unattached-count))
            #(check "an unknown prop fails creation" true (fails? {:label "x" :bogus 1}))
            #(check "...before allocating a widget" @before (a/unattached-count))
            #(check "a bad value fails creation" true (fails? {:min-width "wide"}))
            ;; disposal is deferred to the next loop iteration
-           #(check "...and the widget is disposed" @before (a/unattached-count))]))
+           #(check "...and the widget is disposed" @before (a/unattached-count))
+           #(check "clicking a label is refused" "glimmer-qt: :id label is not a button"
+                   (try (a/click! "label") nil
+                        (catch cpp/jank.runtime.object_ref e (ex-message e))))
+           #(check "typing into it too" "glimmer-qt: :id label is not an entry"
+                   (try (a/type! "label" "x") nil
+                        (catch cpp/jank.runtime.object_ref e (ex-message e))))]))
 
   (println "errors")
   ;; jank code can throw any of three exception types; none may unwind through Qt

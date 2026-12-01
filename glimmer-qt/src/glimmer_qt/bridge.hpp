@@ -317,24 +317,26 @@ namespace glimmer_qt
     return root->findChild<QWidget *>(qstr(id));
   }
 
-  inline bool has(QWidget * const root, char const * const id)
+  /* Each action returns false when w is not the kind of widget it acts on. */
+  inline bool click(QWidget * const w)
   {
-    return find(root, id) != nullptr;
+    auto * const b{ qobject_cast<QAbstractButton *>(w) };
+    if(b) b->click();
+    return b;
   }
 
-  inline void click(QWidget * const w)
+  inline bool type(QWidget * const w, char const * const s)
   {
-    static_cast<QAbstractButton *>(w)->click();
+    auto * const e{ qobject_cast<QLineEdit *>(w) };
+    if(e) e->setText(qstr(s));
+    return e;
   }
 
-  inline void type(QWidget * const w, char const * const s)
+  inline bool press_return(QWidget * const w)
   {
-    static_cast<QLineEdit *>(w)->setText(qstr(s));
-  }
-
-  inline void press_return(QWidget * const w)
-  {
-    emit static_cast<QLineEdit *>(w)->returnPressed();
+    auto * const e{ qobject_cast<QLineEdit *>(w) };
+    if(e) emit e->returnPressed();
+    return e;
   }
 
   inline object_ref text_of(QWidget * const w)
