@@ -179,11 +179,17 @@ namespace glimmer_qt
       x->setValue(qBound(x->minimum(), v, x->maximum()));
   }
 
-  inline void set_font(QWidget * const w, int const pixel_size, int const weight)
+  /* key is the font prop (_glimmer_font_size or _glimmer_font_weight), v its
+   * value, 0 when unset. The font is rebuilt from the requested attributes only;
+   * Qt inherits every attribute a font leaves unset, so an unset prop reverts. */
+  inline void set_font(QWidget * const w, char const * const key, int const v)
   {
-    auto f{ w->font() };
-    if(pixel_size > 0) f.setPixelSize(pixel_size);
-    if(weight > 0) f.setWeight(static_cast<QFont::Weight>(weight));
+    w->setProperty(key, v);
+    QFont f;
+    if(auto const px{ w->property("_glimmer_font_size").toInt() }; px > 0)
+      f.setPixelSize(px);
+    if(auto const weight{ w->property("_glimmer_font_weight").toInt() }; weight > 0)
+      f.setWeight(static_cast<QFont::Weight>(weight));
     w->setFont(f);
   }
 
@@ -200,11 +206,18 @@ namespace glimmer_qt
     w->setPalette(p);
   }
 
-  inline void set_expand(QWidget * const w, bool const h, bool const v)
+  /* Expand along one axis, or put back the policy the widget had before glimmer
+   * first changed it. */
+  inline void set_expand(QWidget * const w, bool const horizontal, bool const expand)
   {
-    auto const current{ w->sizePolicy() };
-    w->setSizePolicy(h ? QSizePolicy::Expanding : current.horizontalPolicy(),
-                     v ? QSizePolicy::Expanding : current.verticalPolicy());
+    auto p{ w->sizePolicy() };
+    auto const key{ horizontal ? "_glimmer_hpolicy" : "_glimmer_vpolicy" };
+    if(!w->property(key).isValid())
+      w->setProperty(key, static_cast<int>(horizontal ? p.horizontalPolicy() : p.verticalPolicy()));
+    auto const policy{ expand ? QSizePolicy::Expanding
+                              : static_cast<QSizePolicy::Policy>(w->property(key).toInt()) };
+    horizontal ? p.setHorizontalPolicy(policy) : p.setVerticalPolicy(policy);
+    w->setSizePolicy(p);
   }
 
   inline void set_padding(QWidget * const w, int const p)
@@ -307,6 +320,17 @@ namespace glimmer_qt
     if(auto * const x = qobject_cast<QAbstractSlider *>(w)) return jank::runtime::make_box(x->value());
     if(auto * const x = qobject_cast<QProgressBar *>(w)) return jank::runtime::make_box(x->value());
     return jank::runtime::jank_nil;
+  }
+
+  inline bool expands(QWidget * const w, bool const horizontal)
+  {
+    auto const p{ w->sizePolicy() };
+    return (horizontal ? p.horizontalPolicy() : p.verticalPolicy()) == QSizePolicy::Expanding;
+  }
+
+  inline object_ref font_of(QWidget * const w)
+  {
+    return str(w->font().toString());
   }
 
   inline int children_of(QWidget * const w)

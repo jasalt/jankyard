@@ -26,10 +26,10 @@
    :visible [#(.setHidden (ptr %1) (not %2)) true]
    :min-width [#(.setMinimumWidth (ptr %1) (cpp/cast cpp/int %2)) 0]
    :min-height [#(.setMinimumHeight (ptr %1) (cpp/cast cpp/int %2)) 0]
-   :hexpand [#(cpp/glimmer_qt.set_expand (ptr %1) (boolean %2) false) false]
+   :hexpand [#(cpp/glimmer_qt.set_expand (ptr %1) true (boolean %2)) false]
    :vexpand [#(cpp/glimmer_qt.set_expand (ptr %1) false (boolean %2)) false]
-   :font-size [#(cpp/glimmer_qt.set_font (ptr %1) (cpp/cast cpp/int %2) 0) 0]
-   :font-weight [#(cpp/glimmer_qt.set_font (ptr %1) 0 (cpp/cast cpp/int %2)) 0]
+   :font-size [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_size" (cpp/cast cpp/int %2)) 0]
+   :font-weight [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_weight" (cpp/cast cpp/int %2)) 0]
    :color [#(cpp/glimmer_qt.set_color (ptr %1) %2) ""]})
 
 (def ^:private text

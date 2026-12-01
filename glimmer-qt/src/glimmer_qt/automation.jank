@@ -32,4 +32,9 @@
 (defn press-return! [id] (with-widget [w id] (cpp/glimmer_qt.press_return w)) nil)
 (defn text [id] (with-widget [w id] (cpp/glimmer_qt.text_of w)))
 (defn value [id] (with-widget [w id] (cpp/glimmer_qt.value_of w)))
+(defn font [id] (with-widget [w id] (cpp/glimmer_qt.font_of w)))
+(defn expands?
+  "[horizontally? vertically?]"
+  [id]
+  (with-widget [w id] [(cpp/glimmer_qt.expands w true) (cpp/glimmer_qt.expands w false)]))
 (defn child-count [id] (with-widget [w id] (cpp/glimmer_qt.children_of w)))

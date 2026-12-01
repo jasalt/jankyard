@@ -110,6 +110,17 @@
            #(reset! hi 200)
            #(check "widening restores the prop's value" [150 150] [(a/value "s") (a/value "p")])]))
 
+  (let [on? (r/atom true)]
+    (app! "resets" (fn [] [:vbox {}
+                           [:label {:id "plain" :label "plain"}]
+                           [:label (cond-> {:id "styled" :label "styled" :hexpand @on?}
+                                     @on? (assoc :font-size 30 :font-weight 700))]])
+          [#(check "expanding" [true false] (a/expands? "styled"))
+           #(check "styled font differs" false (= (a/font "plain") (a/font "styled")))
+           #(reset! on? false)
+           #(check ":hexpand false puts the policy back" (a/expands? "plain") (a/expands? "styled"))
+           #(check "dropped font props revert" (a/font "plain") (a/font "styled"))]))
+
   (println "scheduling")
   ;; The first run quits at once, leaving its 500 ms backstop timer queued.
   (ui/run (fn [] [:label {:label "first"}]) :auto-quit-ms 500 :on-ready qt/quit!)

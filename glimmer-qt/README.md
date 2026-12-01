@@ -69,8 +69,8 @@ test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 Every tag also takes `:id` (Qt's objectName), `:tooltip`, `:sensitive`,
 `:visible`, `:min-width`, `:min-height`, `:hexpand`, `:vexpand`, `:font-size`,
 `:font-weight` and `:color`. An unknown tag, prop or event throws. A prop a
-render drops goes back to its default, except `:font-size`, `:font-weight`,
-`:hexpand` and `:vexpand`, which keep their last value.
+render drops goes back to its default; `:hexpand`/`:vexpand` false and dropped
+font props restore what the widget had before.
 
 Behaviour:
 
