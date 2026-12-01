@@ -1,0 +1,34 @@
+(ns glimmer-qt.automation
+  "Drive a running glimmer-qt app as a user would, for smoke tests: widgets are
+  found by their :id prop, and clicks and typing go through Qt's own signals.
+  Call these on the GUI thread, e.g. from :on-ready or glimmer-qt.core/later!."
+  (:require [glimmer-qt.core :as qt])
+  (:include "glimmer_qt/bridge.hpp"))
+
+(defmacro ^:private root
+  "The running window's QWidget*."
+  []
+  `(let [win# @qt/window]
+     (when-not win#
+       (throw (ex-info "glimmer-qt: no running window" {})))
+     (cpp/unbox (:* cpp/QWidget) (:ptr win#))))
+
+(defn exists?
+  "Whether a widget with this :id is in the running window."
+  [id]
+  (boolean (and @qt/window (cpp/glimmer_qt.has (root) (str id)))))
+
+(defmacro ^:private with-widget
+  "Bind `sym` to the QWidget* with objectName `id` in the running window."
+  [[sym id] & body]
+  `(do
+     (when-not (exists? ~id)
+       (throw (ex-info (str "glimmer-qt: no widget with :id " ~id) {:id ~id})))
+     (let [~sym (cpp/glimmer_qt.find (root) (str ~id))]
+       ~@body)))
+
+(defn click! [id] (with-widget [w id] (cpp/glimmer_qt.click w)) nil)
+(defn type! [id s] (with-widget [w id] (cpp/glimmer_qt.type w (str s))) nil)
+(defn press-return! [id] (with-widget [w id] (cpp/glimmer_qt.press_return w)) nil)
+(defn text [id] (with-widget [w id] (cpp/glimmer_qt.text_of w)))
+(defn child-count [id] (with-widget [w id] (cpp/glimmer_qt.children_of w)))

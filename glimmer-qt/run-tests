@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Build the smoke test and drive every example in a real Qt event loop.
+# Headless unless QT_QPA_PLATFORM is already set.
+# Env: as build.sh.
+set -euo pipefail
+cd "$(dirname "$0")"
+QT_QPA_PLATFORM=${QT_QPA_PLATFORM:-offscreen} exec ./run smoke-test

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Run the headless test suite under jank's JIT. No toolkit or display needed.
+#   ./run-tests                         all namespaces
+#   ./run-tests glimmer.table-test ...  selected namespaces
+# Env: JANK (jank executable, default: jank on PATH)
+set -euo pipefail
+cd "$(dirname "$0")"
+exec "${JANK:-jank}" --module-path src:test run-main glimmer.test-runner -- "$@"

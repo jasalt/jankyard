@@ -1,0 +1,94 @@
+(ns glimmer-qt.core
+  "Qt Widgets backend for glimmer. Requiring this namespace installs it, so
+  glimmer.core/run opens a Qt window:
+
+    (ns my-app
+      (:require [glimmer.core :as ui]
+                [glimmer.ratom :as r]
+                [glimmer-qt.core]))
+
+    (defn -main [& _]
+      (ui/run my-root :title \"my app\" :width 400 :height 300))
+
+  Options for run: :title, :width, :height, :on-ready (a thunk run on the GUI
+  thread once the window shows) and :auto-quit-ms (quit after that many
+  milliseconds, for smoke tests). The app quits when its window closes."
+  (:require [glimmer.backend :as b]
+            [glimmer-qt.widget :as w])
+  (:include "glimmer_qt/bridge.hpp"))
+
+(defonce ^{:doc "The running app's window widget, or nil."} window (atom nil))
+
+;; Work posted to the GUI thread, kept here until it runs: Qt holds the closure in
+;; memory the GC doesn't scan.
+(defonce ^:private pending (atom #{}))
+
+(defn- post! [delay-ms work]
+  (let [job (atom nil)]
+    (reset! job (fn []
+                  (swap! pending disj @job)
+                  (work)))
+    (swap! pending conj @job)
+    (if (zero? delay-ms)
+      (cpp/glimmer_qt.post_from_any_thread @job)
+      (cpp/glimmer_qt.post @job (cpp/cast cpp/int delay-ms)))
+    nil))
+
+(defn later!
+  "Run zero-arg `work` on the GUI thread after `delay-ms`. A zero delay is safe
+  from any thread; a timer must be started on the GUI thread."
+  ([work] (post! 0 work))
+  ([delay-ms work] (post! delay-ms work)))
+
+(defn quit!
+  "Leave the event loop, closing the app."
+  []
+  (cpp/QCoreApplication.quit)
+  nil)
+
+(defn- run-lifecycle
+  "Open the window, mount the root into it, and run Qt's event loop until the
+  window closes. The root is unmounted on the GUI thread before the window goes."
+  [opts lifecycle]
+  (let [{:keys [title width height on-ready auto-quit-ms]
+         :or {title "glimmer" width 400 height 300}} opts
+        win {:tag :window
+             :ptr (cpp/box (cpp/glimmer_qt.window title (cpp/cast cpp/int width)
+                                                  (cpp/cast cpp/int height)))
+             :handlers (atom {})}]
+    (try
+      ((:mount! lifecycle) win :window)
+      (.show (w/ptr win))
+      (reset! window win)
+      (when on-ready (later! on-ready))
+      (when auto-quit-ms (later! auto-quit-ms quit!))
+      (reset! b/loop-running? true)
+      (let [result (cpp/QApplication.exec)]
+        (when-let [e (cpp/glimmer_qt.take_error)]
+          (throw e))
+        (when-not (zero? result)
+          (throw (ex-info "Qt event loop failed." {:exit-code result}))))
+      (finally
+        (reset! b/loop-running? false)
+        (reset! window nil)
+        (try
+          ((:unmount! lifecycle))
+          (finally
+            (reset! pending #{})
+            (cpp/glimmer_qt.destroy_window (w/ptr win))))))))
+
+(def backend
+  {:name :qt-widgets
+   :create! w/create!
+   :apply-props! w/apply-props!
+   :patch-props! w/patch-props!
+   :append-child! w/append-child!
+   :remove-child! w/remove-child!
+   :replace-child! w/replace-child!
+   :reorder-child! w/reorder-child!
+   :dispose! w/dispose!
+   :schedule later!
+   :run-lifecycle run-lifecycle})
+
+(defn install! [] (b/register! backend) nil)
+(install!)

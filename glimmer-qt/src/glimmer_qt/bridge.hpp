@@ -1,0 +1,318 @@
+#pragma once
+
+/* The C++ half of glimmer-qt: what jank can't say directly. Plain (non-GC) `new`
+ * for Qt-owned objects, lambdas for signal connections, and catching jank
+ * exceptions before they unwind through Qt's event loop. Everything else is
+ * called from jank. Included by glimmer-qt.widget and glimmer-qt.core; jank's
+ * prelude (object_ref, make_box, ...) is already in scope. */
+
+#include <QApplication>
+#include <QBoxLayout>
+#include <QCheckBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMetaObject>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QTimer>
+#include <QWidget>
+
+#include <iostream>
+
+namespace glimmer_qt
+{
+  using jank::runtime::object_ref;
+
+  inline int argc{ 1 };
+  inline char arg0[]{ "glimmer-qt" };
+  inline char *argv[]{ arg0, nullptr };
+  /* The first jank exception a callback threw. A function-local static, so it is
+   * initialized after jank's globals, and in static storage, which the GC scans. */
+  inline object_ref &pending_error()
+  {
+    static object_ref e{ jank::runtime::jank_nil };
+    return e;
+  }
+
+  inline QApplication *app()
+  {
+    static auto * const a{ new QApplication{ argc, argv } };
+    return a;
+  }
+
+  /* Parent of every widget until it is appended, so none becomes a window. */
+  inline QWidget *holder()
+  {
+    static auto * const h{ new QWidget };
+    return h;
+  }
+
+  template <typename F>
+  void guard(F &&f)
+  {
+    try
+    {
+      f();
+    }
+    catch(object_ref const &e)
+    {
+      if(pending_error().is_nil())
+      {
+        pending_error() = e;
+      }
+      std::cerr << "glimmer-qt: handler threw "
+                << jank::runtime::to_code_string(e).c_str() << std::endl;
+      app()->exit(1);
+    }
+  }
+
+  inline object_ref take_error()
+  {
+    auto const e{ pending_error() };
+    pending_error() = jank::runtime::jank_nil;
+    return e;
+  }
+
+  inline object_ref str(QString const &s)
+  {
+    return jank::runtime::make_box(s.toUtf8().constData());
+  }
+
+  inline QString qstr(char const * const s)
+  {
+    return QString::fromUtf8(s);
+  }
+
+  inline QWidget *box(bool const vertical)
+  {
+    auto * const w{ new QWidget{ holder() } };
+    QBoxLayout * const l{ vertical ? static_cast<QBoxLayout *>(new QVBoxLayout{ w })
+                                   : new QHBoxLayout{ w } };
+    l->setContentsMargins(0, 0, 0, 0);
+    return w;
+  }
+
+  inline QBoxLayout *layout(QWidget * const w)
+  {
+    return qobject_cast<QBoxLayout *>(w->layout());
+  }
+
+  inline QWidget *label() { return new QLabel{ holder() }; }
+  inline QWidget *button() { return new QPushButton{ holder() }; }
+  inline QWidget *entry() { return new QLineEdit{ holder() }; }
+  inline QWidget *check() { return new QCheckBox{ holder() }; }
+  inline QWidget *slider() { return new QSlider{ Qt::Horizontal, holder() }; }
+  inline QWidget *progress() { return new QProgressBar{ holder() }; }
+
+  inline QWidget *spacer()
+  {
+    auto * const w{ new QWidget{ holder() } };
+    w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    return w;
+  }
+
+  inline QWidget *window(char const * const title, int const width, int const height)
+  {
+    app();
+    auto * const w{ box(true) };
+    w->setParent(nullptr);
+    w->setWindowTitle(qstr(title));
+    w->resize(width, height);
+    return w;
+  }
+
+  /* After the event loop: delete the window now, and run the deleteLater()s
+   * still queued, while the platform plugin is alive. Left to process exit, they
+   * run after Qt has torn the plugin down. */
+  inline void destroy_window(QWidget * const w)
+  {
+    delete w;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  }
+
+  inline void set_text(QWidget * const w, char const * const s)
+  {
+    QSignalBlocker const block{ w };
+    if(auto * const x = qobject_cast<QLabel *>(w)) x->setText(qstr(s));
+    else if(auto * const x = qobject_cast<QAbstractButton *>(w)) x->setText(qstr(s));
+    else if(auto * const x = qobject_cast<QLineEdit *>(w)) x->setText(qstr(s));
+  }
+
+  inline void set_wrap(QWidget * const w, bool const v)
+  {
+    static_cast<QLabel *>(w)->setWordWrap(v);
+  }
+
+  inline void set_default(QWidget * const w, bool const v)
+  {
+    static_cast<QPushButton *>(w)->setDefault(v);
+  }
+
+  inline void set_placeholder(QWidget * const w, char const * const s)
+  {
+    static_cast<QLineEdit *>(w)->setPlaceholderText(qstr(s));
+  }
+
+  inline void set_checked(QWidget * const w, bool const v)
+  {
+    QSignalBlocker const block{ w };
+    static_cast<QAbstractButton *>(w)->setChecked(v);
+  }
+
+  inline void set_bound(QWidget * const w, bool const lower, int const v)
+  {
+    QSignalBlocker const block{ w };
+    if(auto * const x = qobject_cast<QSlider *>(w))
+      lower ? x->setMinimum(v) : x->setMaximum(v);
+    else if(auto * const x = qobject_cast<QProgressBar *>(w))
+      lower ? x->setMinimum(v) : x->setMaximum(v);
+  }
+
+  inline void set_value(QWidget * const w, int const v)
+  {
+    QSignalBlocker const block{ w };
+    if(auto * const x = qobject_cast<QSlider *>(w)) x->setValue(v);
+    else if(auto * const x = qobject_cast<QProgressBar *>(w)) x->setValue(v);
+  }
+
+  inline void set_font(QWidget * const w, int const pixel_size, int const weight)
+  {
+    auto f{ w->font() };
+    if(pixel_size > 0) f.setPixelSize(pixel_size);
+    if(weight > 0) f.setWeight(static_cast<QFont::Weight>(weight));
+    w->setFont(f);
+  }
+
+  inline void set_color(QWidget * const w, char const * const color)
+  {
+    if(!*color)
+    {
+      w->setPalette(QPalette{});
+      return;
+    }
+    auto p{ w->palette() };
+    p.setColor(QPalette::WindowText, QColor::fromString(qstr(color)));
+    p.setColor(QPalette::Text, QColor::fromString(qstr(color)));
+    w->setPalette(p);
+  }
+
+  inline void set_expand(QWidget * const w, bool const h, bool const v)
+  {
+    auto const current{ w->sizePolicy() };
+    w->setSizePolicy(h ? QSizePolicy::Expanding : current.horizontalPolicy(),
+                     v ? QSizePolicy::Expanding : current.verticalPolicy());
+  }
+
+  inline void set_padding(QWidget * const w, int const p)
+  {
+    layout(w)->setContentsMargins(p, p, p, p);
+  }
+
+  inline void append(QWidget * const parent, QWidget * const child)
+  {
+    layout(parent)->addWidget(child);
+  }
+
+  inline void reorder(QWidget * const parent, QWidget * const child, QWidget * const sibling)
+  {
+    auto * const l{ layout(parent) };
+    l->removeWidget(child);
+    l->insertWidget(sibling ? l->indexOf(sibling) + 1 : 0, child);
+  }
+
+  inline void replace(QWidget * const parent, QWidget * const old, QWidget * const neu)
+  {
+    delete layout(parent)->replaceWidget(old, neu);
+    old->deleteLater();
+  }
+
+  inline void remove(QWidget * const parent, QWidget * const child)
+  {
+    layout(parent)->removeWidget(child);
+    child->hide();
+    child->deleteLater();
+  }
+
+  inline void on_clicked(QWidget * const w, object_ref const f)
+  {
+    QObject::connect(static_cast<QAbstractButton *>(w), &QAbstractButton::clicked,
+                     [f] { guard([&] { f.call(); }); });
+  }
+
+  inline void on_toggled(QWidget * const w, object_ref const f)
+  {
+    QObject::connect(static_cast<QAbstractButton *>(w), &QAbstractButton::toggled,
+                     [f](bool const v) { guard([&] { f.call(jank::runtime::make_box(v)); }); });
+  }
+
+  inline void on_text(QWidget * const w, object_ref const f)
+  {
+    QObject::connect(static_cast<QLineEdit *>(w), &QLineEdit::textChanged,
+                     [f](QString const &s) { guard([&] { f.call(str(s)); }); });
+  }
+
+  inline void on_return(QWidget * const w, object_ref const f)
+  {
+    QObject::connect(static_cast<QLineEdit *>(w), &QLineEdit::returnPressed,
+                     [f] { guard([&] { f.call(); }); });
+  }
+
+  inline void on_value(QWidget * const w, object_ref const f)
+  {
+    QObject::connect(static_cast<QSlider *>(w), &QSlider::valueChanged,
+                     [f](int const v) { guard([&] { f.call(jank::runtime::make_box(v)); }); });
+  }
+
+  /* Automation, for smoke tests: find by objectName (the :id prop) and act as a
+   * user would, so the change goes through the same signals. */
+  inline QWidget *find(QWidget * const root, char const * const id)
+  {
+    return root->findChild<QWidget *>(qstr(id));
+  }
+
+  inline bool has(QWidget * const root, char const * const id)
+  {
+    return find(root, id) != nullptr;
+  }
+
+  inline void click(QWidget * const w)
+  {
+    static_cast<QAbstractButton *>(w)->click();
+  }
+
+  inline void type(QWidget * const w, char const * const s)
+  {
+    static_cast<QLineEdit *>(w)->setText(qstr(s));
+  }
+
+  inline void press_return(QWidget * const w)
+  {
+    emit static_cast<QLineEdit *>(w)->returnPressed();
+  }
+
+  inline object_ref text_of(QWidget * const w)
+  {
+    if(auto * const x = qobject_cast<QLabel *>(w)) return str(x->text());
+    if(auto * const x = qobject_cast<QAbstractButton *>(w)) return str(x->text());
+    if(auto * const x = qobject_cast<QLineEdit *>(w)) return str(x->text());
+    return jank::runtime::jank_nil;
+  }
+
+  inline int children_of(QWidget * const w)
+  {
+    return w->layout() ? w->layout()->count() : 0;
+  }
+
+  /* Run f on the GUI thread's next loop iteration; safe from any thread. */
+  inline void post(object_ref const f, int const delay_ms)
+  {
+    QTimer::singleShot(delay_ms, app(), [f] { guard([&] { f.call(); }); });
+  }
+
+  inline void post_from_any_thread(object_ref const f)
+  {
+    QMetaObject::invokeMethod(app(), [f] { guard([&] { f.call(); }); }, Qt::QueuedConnection);
+  }
+}

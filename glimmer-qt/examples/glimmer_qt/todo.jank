@@ -1,0 +1,48 @@
+(ns glimmer-qt.todo
+  "A todo list: keyed rows, per-row state, and counts kept by glimmer.table.
+  Run with ./run todo."
+  (:require [clojure.string :as str]
+            [glimmer.core :as ui]
+            [glimmer.ratom :as r]
+            [glimmer.table :as t]
+            [glimmer-qt.core]))
+
+(defonce todos (t/table {1 {:title "Port glimmer to jank" :done true}
+                         2 {:title "Drive Qt from jank" :done false}}))
+(defonce open-count (t/aggregate (t/view todos (fn [_ v] (when-not (:done v) v)))
+                                 t/count-of))
+(defonce draft (r/atom ""))
+(defonce next-id (r/atom 3))
+
+(defn add! []
+  (let [title (str/trim @draft)]
+    (when (seq title)
+      (t/put! todos (swap! next-id inc) {:title title :done false})
+      (reset! draft ""))))
+
+(defn row
+  "One todo. Keyed by id, so its widgets follow it when rows come and go."
+  [id {:keys [title done]}]
+  [:hbox {:spacing 8}
+   [:check {:id (str "done-" id) :label title :checked done :hexpand true
+            :on-toggle #(t/put! todos id {:title title :done %})}]
+   [:button {:id (str "delete-" id) :label "Delete"
+             :on-click #(t/delete! todos id)}]])
+
+(defn app []
+  [:vbox {:spacing 12 :padding 20}
+   [:label {:id "summary" :font-size 18 :font-weight 600
+            :label (str @open-count " of " (count @todos) " left")}]
+   [:hbox {:spacing 8}
+    [:entry {:id "draft" :text @draft :placeholder "What needs doing?" :hexpand true
+             :on-change #(reset! draft %)
+             :on-activate add!}]
+    [:button {:id "add" :label "Add" :sensitive (not (str/blank? @draft))
+              :on-click add!}]]
+   (into [:vbox {:id "rows" :spacing 4}]
+         (for [[id todo] (sort-by key @todos)]
+           [row {:key id} id todo]))
+   [:spacer {}]])
+
+(defn -main [& args]
+  (ui/run app :title "Glimmer Qt · Todo" :width 420 :height 360))

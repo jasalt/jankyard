@@ -1,0 +1,79 @@
+(ns glimmer-qt.smoke-test
+  "Drives each example in a real Qt event loop: clicks, typing and Enter go
+  through Qt's signals, and assertions read the widgets back. Headless with
+  QT_QPA_PLATFORM=offscreen. Build and run with ./run-tests."
+  (:require [glimmer.core :as ui]
+            [glimmer-qt.core :as qt]
+            [glimmer-qt.automation :as a]
+            [glimmer-qt.counter :as counter]
+            [glimmer-qt.hello :as hello]
+            [glimmer-qt.todo :as todo])
+  (:include "cstdlib"))
+
+(defonce results (atom {:pass 0 :fail 0}))
+
+(defn- check [label expected actual]
+  (if (= expected actual)
+    (do (swap! results update :pass inc) (println "  ok  " label))
+    (do (swap! results update :fail inc)
+        (println "  FAIL" label "\n       expected:" (pr-str expected) "\n         actual:" (pr-str actual)))))
+
+(defn- steps!
+  "Run each step on the GUI thread, one loop iteration apart, so the re-render a
+  step causes has happened before the next one looks. Then quit."
+  [steps]
+  (if-let [[step & more] (seq steps)]
+    (qt/later! (fn [] (step) (steps! more)))
+    (qt/later! qt/quit!)))
+
+(defn- app! [title root steps]
+  (println title)
+  (ui/run root :title title :width 400 :height 300
+          ;; a backstop, should a step never come back
+          :auto-quit-ms 10000
+          :on-ready #(steps! steps)))
+
+(defn -main [& _]
+  (app! "counter" counter/counter
+        [#(check "starts at zero" "Count: 0" (a/text "count"))
+         #(dotimes [_ 3] (a/click! "increment"))
+         #(check "three increments" "Count: 3" (a/text "count"))
+         #(a/click! "decrement")
+         #(check "one decrement" "Count: 2" (a/text "count"))
+         #(a/click! "reset")
+         #(check "reset" "Count: 0" (a/text "count"))])
+
+  (app! "hello" hello/app
+        [#(check "initial greeting" "Hello, world!" (a/text "greeting"))
+         #(a/type! "name" "  jank ")
+         #(check "typing updates the draft only" "Hello, world!" (a/text "greeting"))
+         #(check "entry keeps what was typed" "  jank " (a/text "name"))
+         #(a/press-return! "name")
+         #(check "Enter says hello, trimmed"
+                 "Hello, jank!\nClick 1 handled by jank + Glimmer." (a/text "greeting"))
+         #(a/type! "name" "")
+         #(a/click! "hello")
+         #(check "blank name falls back to world"
+                 "Hello, world!\nClick 2 handled by jank + Glimmer." (a/text "greeting"))])
+
+  (app! "todo" todo/app
+        [#(check "initial summary" "1 of 2 left" (a/text "summary"))
+         #(check "two rows" 2 (a/child-count "rows"))
+         #(a/type! "draft" "Write the README")
+         #(a/click! "add")
+         #(check "added a row" 3 (a/child-count "rows"))
+         #(check "draft cleared" "" (a/text "draft"))
+         #(check "summary counts it" "2 of 3 left" (a/text "summary"))
+         #(a/click! "done-2")
+         #(check "checking a row" "1 of 3 left" (a/text "summary"))
+         #(a/click! "delete-1")
+         #(check "deleting the first row" 2 (a/child-count "rows"))
+         #(check "the rows that stay keep their widgets"
+                 ["Drive Qt from jank" "Write the README"]
+                 [(a/text "done-2") (a/text "done-4")])
+         #(check "deleted row's widget is gone" false (a/exists? "done-1"))])
+
+  (let [{:keys [pass fail]} @results]
+    (println "----")
+    (println "assertions:" pass "passed /" fail "failed")
+    (when (pos? fail) (cpp/exit 1))))

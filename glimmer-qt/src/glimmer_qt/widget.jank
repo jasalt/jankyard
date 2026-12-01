@@ -1,0 +1,151 @@
+(ns glimmer-qt.widget
+  "Qt Widgets for glimmer, driven through jank's C++ interop. A widget is a map
+  {:tag :ptr :handlers}: :ptr boxes the QWidget*, :handlers keeps the jank fns
+  Qt's signal connections call, so the GC sees them while Qt holds them.
+
+  Event signatures match glimmer-gtk and glimmer-qt: :on-click and :on-activate
+  take no arguments, :on-change receives the new text (entry) or value (slider),
+  :on-toggle the new checked state. Values set by a render never re-enter a
+  handler: every programmatic write runs under a QSignalBlocker."
+  (:require [glimmer.backend :as b]
+            [glimmer.core :as ui])
+  (:include "glimmer_qt/bridge.hpp"))
+
+(defmacro ptr
+  "The QWidget* of a widget map. A macro: a jank fn can't return a native pointer."
+  [w]
+  `(cpp/unbox (:* cpp/QWidget) (:ptr ~w)))
+
+;; --- props -------------------------------------------------------------------
+;; Each prop is a setter (fn [widget value]) plus the value it resets to when
+;; a render drops it.
+(def ^:private common
+  {:id [#(.setObjectName (ptr %1) (cpp/glimmer_qt.qstr %2)) ""]
+   :tooltip [#(.setToolTip (ptr %1) (cpp/glimmer_qt.qstr %2)) ""]
+   :sensitive [#(.setEnabled (ptr %1) (boolean %2)) true]
+   :visible [#(.setHidden (ptr %1) (not %2)) true]
+   :min-width [#(.setMinimumWidth (ptr %1) (cpp/cast cpp/int %2)) 0]
+   :min-height [#(.setMinimumHeight (ptr %1) (cpp/cast cpp/int %2)) 0]
+   :hexpand [#(cpp/glimmer_qt.set_expand (ptr %1) (boolean %2) false) false]
+   :vexpand [#(cpp/glimmer_qt.set_expand (ptr %1) false (boolean %2)) false]
+   :font-size [#(cpp/glimmer_qt.set_font (ptr %1) (cpp/cast cpp/int %2) 0) 0]
+   :font-weight [#(cpp/glimmer_qt.set_font (ptr %1) 0 (cpp/cast cpp/int %2)) 0]
+   :color [#(cpp/glimmer_qt.set_color (ptr %1) %2) ""]})
+
+(def ^:private text
+  {:label [#(cpp/glimmer_qt.set_text (ptr %1) (str %2)) ""]})
+
+(def ^:private boxes
+  (merge common
+         {:spacing [#(.setSpacing (cpp/glimmer_qt.layout (ptr %1)) (cpp/cast cpp/int %2)) 0]
+          :padding [#(cpp/glimmer_qt.set_padding (ptr %1) (cpp/cast cpp/int %2)) 0]}))
+
+(def ^:private ranged
+  (merge common
+         {:min [#(cpp/glimmer_qt.set_bound (ptr %1) true (cpp/cast cpp/int %2)) 0]
+          :max [#(cpp/glimmer_qt.set_bound (ptr %1) false (cpp/cast cpp/int %2)) 100]
+          :value [#(cpp/glimmer_qt.set_value (ptr %1) (cpp/cast cpp/int %2)) 0]}))
+
+;; tag -> {:ctor (fn [] boxed QWidget*), :props {key [setter default]},
+;;         :events {key connect-fn}, :container? bool}
+(defonce ^:private registry (atom {}))
+
+(defn register!
+  "Add or replace the spec for `tag`: {:ctor (fn [] boxed QWidget*) :props {k [setter
+  default]} :events {:on-x (fn [widget f])} :container? bool}, where a setter is
+  (fn [widget value]) and `ptr` gives a widget's QWidget*. The registry is
+  open, so an app can add widgets of its own."
+  [tag spec]
+  (swap! registry assoc tag spec)
+  tag)
+
+(register! :vbox {:ctor #(cpp/box (cpp/glimmer_qt.box true)) :props boxes :container? true})
+(register! :hbox {:ctor #(cpp/box (cpp/glimmer_qt.box false)) :props boxes :container? true})
+(register! :label {:ctor #(cpp/box (cpp/glimmer_qt.label))
+                   :props (merge common text
+                                 {:wrap [#(cpp/glimmer_qt.set_wrap (ptr %1) (boolean %2)) false]})})
+(register! :button {:ctor #(cpp/box (cpp/glimmer_qt.button))
+                    :props (merge common text
+                                  {:highlighted [#(cpp/glimmer_qt.set_default (ptr %1) (boolean %2)) false]})
+                    :events {:on-click #(cpp/glimmer_qt.on_clicked (ptr %1) %2)}})
+(register! :entry {:ctor #(cpp/box (cpp/glimmer_qt.entry))
+                   :props (merge common
+                                 {:text [#(cpp/glimmer_qt.set_text (ptr %1) (str %2)) ""]
+                                  :placeholder [#(cpp/glimmer_qt.set_placeholder (ptr %1) (str %2)) ""]})
+                   :events {:on-change #(cpp/glimmer_qt.on_text (ptr %1) %2)
+                            :on-activate #(cpp/glimmer_qt.on_return (ptr %1) %2)}})
+(register! :check {:ctor #(cpp/box (cpp/glimmer_qt.check))
+                   :props (merge common text
+                                 {:checked [#(cpp/glimmer_qt.set_checked (ptr %1) (boolean %2)) false]})
+                   :events {:on-toggle #(cpp/glimmer_qt.on_toggled (ptr %1) %2)}})
+(register! :slider {:ctor #(cpp/box (cpp/glimmer_qt.slider)) :props ranged
+                    :events {:on-change #(cpp/glimmer_qt.on_value (ptr %1) %2)}})
+(register! :progress {:ctor #(cpp/box (cpp/glimmer_qt.progress)) :props ranged})
+(register! :spacer {:ctor #(cpp/box (cpp/glimmer_qt.spacer)) :props common})
+
+(defn- spec! [tag]
+  (or (get @registry tag)
+      (throw (ex-info (str "glimmer-qt: unknown tag " tag) {:tag tag}))))
+
+(defn- set-props! [tag w props]
+  (let [setters (:props (spec! tag))]
+    (doseq [[k v] props
+            :when (not (ui/handler-key? k))]
+      (if-let [[setter] (get setters k)]
+        (setter w v)
+        (throw (ex-info (str "glimmer-qt: " tag " has no prop " k) {:tag tag :prop k}))))))
+
+;; --- the backend contract -----------------------------------------------------
+(defn create!
+  "Construct the widget for `tag`, apply `props`, and connect each :on-* handler
+  once. glimmer hands over stable trampolines, so later renders' handlers apply."
+  [tag props]
+  (let [{:keys [ctor events]} (spec! tag)
+        w {:tag tag :ptr (ctor) :handlers (atom {})}]
+    (doseq [[k f] props
+            :when (and (ui/handler-key? k) (fn? f))]
+      (if-let [connect! (get events k)]
+        (do (swap! (:handlers w) assoc k f)
+            (connect! w f))
+        (throw (ex-info (str "glimmer-qt: " tag " has no event " k) {:tag tag :event k}))))
+    (set-props! tag w props)
+    w))
+
+(defn apply-props! [tag w props]
+  (set-props! tag w props))
+
+(defn patch-props!
+  "Set only the props that changed since the last render, and reset the ones it
+  dropped. An entry's text is compared with the old prop, not the live text, so
+  a render that repeats the old value leaves the user's typing alone."
+  [tag w old-props new-props]
+  (let [setters (:props (spec! tag))
+        dropped (for [k (keys old-props)
+                      :when (and (not (contains? new-props k))
+                                 (not (ui/handler-key? k)))]
+                  [k (second (get setters k))])]
+    (set-props! tag w (into (b/changed-props old-props new-props) dropped))))
+
+(defn- container! [tag]
+  (when-not (or (= :window tag) (:container? (spec! tag)))
+    (throw (ex-info (str "glimmer-qt: " tag " cannot hold children") {:tag tag}))))
+
+(defn append-child! [parent-tag parent child]
+  (container! parent-tag)
+  (cpp/glimmer_qt.append (ptr parent) (ptr child)))
+
+(defn remove-child! [parent-tag parent child]
+  (container! parent-tag)
+  (cpp/glimmer_qt.remove (ptr parent) (ptr child)))
+
+(defn replace-child! [parent-tag parent old new]
+  (container! parent-tag)
+  (cpp/glimmer_qt.replace (ptr parent) (ptr old) (ptr new)))
+
+(defn reorder-child! [parent-tag parent child sibling]
+  (container! parent-tag)
+  (cpp/glimmer_qt.reorder (ptr parent) (ptr child)
+                          (if sibling (ptr sibling) (cpp/unsafe-cast (:* cpp/QWidget) cpp/nullptr))))
+
+(defn dispose! [w]
+  (.deleteLater (ptr w)))

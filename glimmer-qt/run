@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Build an example if its sources changed, then run it.
+#   ./run counter | hello | todo
+# Env: as build.sh.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+name=${1:?usage: ./run <example>}
+shift
+bin=target/$name
+if [[ ! -x $bin ]] || [[ -n $(find src examples test "${GLIMMER:-../glimmer}/src" -newer "$bin" -name '*.*' 2>/dev/null) ]]; then
+  ./build.sh "$name"
+fi
+exec "$bin" "$@"

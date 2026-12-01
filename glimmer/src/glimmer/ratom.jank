@@ -1,0 +1,325 @@
+(ns glimmer.ratom
+  "Reactive atoms for glimmer — a reagent-style reactive model, with no ties to
+  any UI toolkit.
+
+  Three reactive cell kinds, all read with @ and (for the mutable ones) written
+  with reset!/swap! exactly like reagent:
+
+    (atom x)        a mutable reactive cell
+    (cursor a path) a lens into a map atom by path — writable
+    (reaction f)    a read-only derived cell; f is (re)run when its deps change
+
+  jank port: jank has no protocols or records yet, so a reactive cell is a map
+  carrying its implementation under ::impl — a map of functions, each taking the
+  cell as its first argument:
+
+    {:value           (fn [cell])            current value, no watcher registration
+     :reset!          (fn [cell v])          write v, notify watchers on change, return v
+     :add-watch!      (fn [cell w])          register watcher fn w
+     :remove-watch!   (fn [cell w])          unregister watcher fn w
+     :notify-watches! (fn [cell])            call each watcher with the cell
+     :swap!           (fn [cell f])}         optional: atomic (f value), see -swap!
+
+  That is the seam upstream's IReactiveCell protocol provides: implement it (see
+  `cell`) to back a reactive cell with something else, e.g. a durable atom that
+  persists every mutation to a database, while @, reset!, swap!, cursors and
+  reactions keep working unchanged.
+
+  Auto-dependency tracking works exactly like reagent/mr-clean: while a component
+  renders, glimmer binds *current-watcher*; any reactive cell dereffed during that
+  render registers the component's re-render function as a watcher, so a
+  reset!/swap! on that cell later re-runs the component.
+
+  @x reads as (clojure.core/deref x), and jank resolves clojure.core vars at call
+  time, so this namespace captures the host deref/reset!/swap! and rebinds the
+  clojure.core vars to dispatching versions that intercept reactive cells and
+  delegate to the host for everything else (plain atoms, volatiles, futures,
+  promises, delays)."
+  (:refer-clojure :exclude [atom deref reset! swap!])
+  (:include "chrono" "thread"))
+
+;; --- host primitives, captured before any rebind -----------------------------
+;; All host-atom mutation inside this file goes through them so the rebind below
+;; can't recurse into our own dispatchers. defonce: reloading this namespace must
+;; not capture the dispatchers themselves as the "host" versions.
+(defonce ^:private host-deref  clojure.core/deref)
+(defonce ^:private host-reset! clojure.core/reset!)
+(defonce ^:private host-swap!  clojure.core/swap!)
+
+;; --- watcher tracking --------------------------------------------------------
+;; Bound to a component's re-render function while that component renders; nil
+;; outside a render, so plain derefs (tests, host code) pay only a nil check.
+(def ^:dynamic *current-watcher* nil)
+
+;; --- the reactive-cell contract ----------------------------------------------
+(defn cell?
+  "True when x is a reactive cell: a map carrying an ::impl."
+  [x]
+  (and (map? x) (contains? x ::impl)))
+
+(defn cell
+  "Make a reactive cell from `impl` (see the namespace docstring) and a map of
+  the cell's own `fields`, which stay readable by keyword."
+  [impl fields]
+  (assoc fields ::impl impl))
+
+(defn -value [c] ((:value (::impl c)) c))
+(defn -reset! [c v] ((:reset! (::impl c)) c v))
+(defn -add-watch! [c w] ((:add-watch! (::impl c)) c w))
+(defn -remove-watch! [c w] ((:remove-watch! (::impl c)) c w))
+(defn -notify-watches! [c] ((:notify-watches! (::impl c)) c))
+
+(defn atomic-swap?
+  "True when cell c can apply a function to its value atomically. swap! uses it
+  when a cell has it; without it, swap! reads the value and resets it, which
+  loses a write when two threads swap at once."
+  [c]
+  (some? (:swap! (::impl c))))
+
+(defn -swap!
+  "Set c's value to (f value) atomically, notify watchers on change, and return
+  the new value. Only for cells where atomic-swap? holds."
+  [c f]
+  ((:swap! (::impl c)) c f))
+
+(def watch-set-impl
+  "The watcher half of an ::impl for a cell keeping its watchers in a host atom
+  under :watches. Merge it into your own impl."
+  {:add-watch! (fn [c w] (host-swap! (:watches c) conj w) nil)
+   :remove-watch! (fn [c w] (host-swap! (:watches c) disj w) nil)
+   :notify-watches! (fn [c] (doseq [w (host-deref (:watches c))] (w c)))})
+
+;; --- built-in reactive cells -------------------------------------------------
+(def ^:private ratom-impl
+  (merge watch-set-impl
+         {:value (fn [c] (host-deref (:state c)))
+          :reset! (fn [c v]
+                    (let [[old _] (reset-vals! (:state c) v)]
+                      (when (not= old v)
+                        (-notify-watches! c))
+                      v))
+          :swap! (fn [c f]
+                   (let [[old new] (swap-vals! (:state c) f)]
+                     (when (not= old new)
+                       (-notify-watches! c))
+                     new))}))
+
+(def ^:private cursor-impl
+  (merge watch-set-impl
+         {:value (fn [c] (get-in (-value (:src c)) (:path c)))
+          ;; src is always a reactive cell (cursor flattens to its root), so write
+          ;; back through the contract rather than the public dispatcher.
+          :reset! (fn [c v]
+                    (let [src (:src c)]
+                      (-reset! src (assoc-in (-value src) (:path c) v))))
+          :swap! (fn [c f]
+                   (let [src (:src c) path (:path c)]
+                     (if (atomic-swap? src)
+                       (get-in (-swap! src #(update-in % path f)) path)
+                       (let [v (f (get-in (-value src) path))]
+                         (-reset! src (assoc-in (-value src) path v))
+                         v))))}))
+
+(def ^:private reaction-impl
+  (merge watch-set-impl
+         {:value (fn [c] (host-deref (:state c)))
+          :reset! (fn [c _] (throw (ex-info "a reaction is read-only" {:cell c})))}))
+
+(defn- reactive? [x] (cell? x))
+(defn- reaction? [x] (and (cell? x) (= ::reaction (::kind x))))
+(defn- cursor? [x] (and (cell? x) (= ::cursor (::kind x))))
+
+(def ^:dynamic *watch-scope*
+  "Optional explicit subscription owner bound by a component renderer." nil)
+
+(defn watch-scope [watcher]
+  {:watcher watcher :cells (clojure.core/atom #{})})
+
+(defn clear-subscriptions!
+  "Immediately detach all subscriptions owned by this scope. Idempotent."
+  [scope]
+  (when scope
+    (let [cells (host-deref (:cells scope))]
+      (host-reset! (:cells scope) #{})
+      (doseq [cell cells] (-remove-watch! cell (:watcher scope)))))
+  nil)
+
+;; Bound by `capture` to a fn of one cell, called for every reactive cell
+;; dereffed. Independent of *current-watcher*: capture only observes which cells
+;; were read, it subscribes nothing.
+(def ^:dynamic *on-deref* nil)
+
+(defn- track! [r]
+  (when *current-watcher*
+    (when (and *watch-scope* (= *current-watcher* (:watcher *watch-scope*)))
+      (host-swap! (:cells *watch-scope*) conj r))
+    (-add-watch! r *current-watcher*))
+  (when *on-deref*
+    (*on-deref* r)))
+
+(defn- notify! [r]
+  (-notify-watches! r))
+
+(defn unwatch!
+  "Remove watcher `w` from reactive cell `r`'s watch set. Used to tear down a
+  component's subscriptions when it is unmounted, so a re-mount against a
+  long-lived (defonce) cell doesn't leave the old tree's watchers behind. A
+  watcher receives the cell it fired on, so it can also unsubscribe itself."
+  [r w]
+  (when (reactive? r)
+    (-remove-watch! r w))
+  nil)
+
+(defn capture
+  "Run (f) and return [result cells]: f's value and the reactive cells it
+  dereffed, each once, in the order first read. Watcher registration is
+  untouched, so a render that is being captured still subscribes as usual.
+  Captures nest: an outer capture also sees every cell an inner one does."
+  [f]
+  (let [seen   (clojure.core/atom #{})
+        cells  (clojure.core/atom [])
+        outer  *on-deref*
+        record (fn [r]
+                 (when-not (contains? (host-deref seen) r)
+                   (host-swap! seen conj r)
+                   (host-swap! cells conj r))
+                 (when outer (outer r)))
+        result (binding [*on-deref* record] (f))]
+    [result (host-deref cells)]))
+
+;; --- the dispatching deref / reset! / swap! ----------------------------------
+(cpp/raw "inline void glimmer_ratom_sleep_ms(long ms)
+          { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }")
+
+(def ^:private blocking-types #{(type (promise)) (type (future nil))})
+
+(defn- deref-blocking
+  "(deref x timeout-ms timeout-val) for a non-reactive x. jank's own timeout
+  arity is not implemented yet, so a promise or future is polled until it is
+  realized or the timeout passes; anything else never blocks."
+  [x timeout-ms timeout-val]
+  (if (contains? blocking-types (type x))
+    (let [deadline (+ (#'clojure.core/current-time) (* timeout-ms 1000000))]
+      (loop []
+        (cond
+          (realized? x) (host-deref x)
+          (>= (#'clojure.core/current-time) deadline) timeout-val
+          :else (do (cpp/glimmer_ratom_sleep_ms 1) (recur)))))
+    (host-deref x)))
+
+(defn deref
+  "Read a reactive cell (registering a watcher if *current-watcher* is bound) or,
+  for any other reference type, delegate to the host deref."
+  ;; Both arities are kept: this var replaces clojure.core/deref for the whole
+  ;; process, so (deref promise ms fallback) must keep working.
+  ([x]
+   (if (reactive? x)
+     (do (track! x) (-value x))
+     (host-deref x)))
+  ([x timeout-ms timeout-val]
+   (if (reactive? x)
+     (do (track! x) (-value x))
+     (deref-blocking x timeout-ms timeout-val))))
+
+(defn reset!
+  "Write a value to a reactive cell, notifying watchers when the value actually
+  changes. Delegates to the host reset! for non-reactive refs. Read-only cells
+  (reactions) throw."
+  [x v]
+  (if (reactive? x)
+    (-reset! x v)
+    (host-reset! x v)))
+
+(defn swap!
+  "Apply f (plus args) to the current value of a reactive cell and reset! it.
+  Delegates to the host swap! for non-reactive refs."
+  ;; Each arity forwards its own args, so a legitimate nil argument survives:
+  ;; (swap! a assoc :k nil).
+  ([x f]
+   (cond
+     (not (reactive? x)) (host-swap! x f)
+     (reaction? x) (throw (ex-info "a reaction is read-only" {:cell x}))
+     (atomic-swap? x) (-swap! x f)
+     :else (reset! x (f (-value x)))))
+  ([x f & args]
+   (cond
+     (not (reactive? x)) (apply host-swap! x f args)
+     (reaction? x) (throw (ex-info "a reaction is read-only" {:cell x}))
+     (atomic-swap? x) (-swap! x #(apply f % args))
+     :else (reset! x (apply f (-value x) args)))))
+
+;; --- constructors ------------------------------------------------------------
+(defn atom
+  "A mutable reactive cell. Read with @, write with reset!/swap!."
+  [v]
+  (cell ratom-impl {::kind ::ratom
+                    :state (clojure.core/atom v)
+                    :watches (clojure.core/atom #{})}))
+
+(defn- root-ratom [src] (if (cursor? src) (:src src) src))
+(defn- root-path [src] (if (cursor? src) (:path src) []))
+
+(defn cursor
+  "A lens into the map atom `src` at `path`. Reads return (get-in @src path);
+  reset!/swap! write back through (assoc-in). A cursor over another cursor is
+  flattened onto the underlying atom with a concatenated path. `src` may be any
+  reactive cell holding a map."
+  [src path]
+  (let [root (root-ratom src)
+        full-path (vec (concat (root-path src) path))
+        c (cell cursor-impl {::kind ::cursor
+                             :src root
+                             :path full-path
+                             :watches (clojure.core/atom #{})})]
+    ;; Link cursor -> source: when the source changes, fire the cursor's own
+    ;; watchers so components that read this cursor re-render.
+    (-add-watch! root (fn [_] (notify! c)))
+    c))
+
+(defn- recompute! [r]
+  ;; Run the reaction body under *current-watcher* so every reactive it derefs
+  ;; registers this recompute as a watcher; recompute fires (and re-tracks) when
+  ;; any dependency later changes.
+  (binding [*current-watcher* (host-deref (:trigger r))]
+    (let [old (host-deref (:state r))
+          new ((:f r))]
+      (host-reset! (:state r) new)
+      (when (not= old new)
+        (notify! r)))))
+
+;; Public: the `reaction` macro expands to a call of it in the caller's namespace.
+(defn make-reaction
+  "A read-only derived cell whose value is (f). f is run immediately and again
+  whenever a reactive cell it derefs changes. Other components can subscribe to
+  a reaction just like any reactive (read it with @ during render)."
+  [f]
+  (let [r (cell reaction-impl {::kind ::reaction
+                               :f f
+                               :state (clojure.core/atom nil)
+                               :watches (clojure.core/atom #{})
+                               :trigger (clojure.core/atom nil)})]
+    ;; One stable watcher fn per reaction, reused on every recompute so a reaction
+    ;; registers exactly one watch per dependency. A fresh closure per recompute
+    ;; would grow the dep watch set every change -> runaway render storm.
+    (host-reset! (:trigger r) (fn [_] (recompute! r)))
+    (recompute! r)
+    r))
+
+(defmacro reaction
+  "A read-only derived cell whose value is the (re)computed `body`. body is run
+  immediately and again whenever a reactive cell it derefs during evaluation
+  changes, e.g. (def sq (reaction (* @a @a))). Other components subscribe to a
+  reaction by reading it with @ during render, exactly like an atom."
+  [& body]
+  `(make-reaction (clojure.core/fn [] ~@body)))
+
+;; --- rebind clojure.core so @ / reset! / swap! work everywhere ---------------
+;; @ reads as (clojure.core/deref x), so rebinding the var is the only way to make
+;; @ track reactive cells. reset!/swap! are rebound for symmetry so component
+;; bodies read naturally. Each rebinding delegates to the captured host fn for
+;; every non-reactive reference.
+(defonce ^:private _installed
+  (do (alter-var-root #'clojure.core/deref  (fn [_] deref))
+      (alter-var-root #'clojure.core/reset! (fn [_] reset!))
+      (alter-var-root #'clojure.core/swap!  (fn [_] swap!))
+      true))
