@@ -23,6 +23,7 @@
 
 #include <exception>
 #include <iostream>
+#include <mutex>
 
 namespace glimmer_qt
 {
@@ -476,14 +477,31 @@ namespace glimmer_qt
 
   /* Run f on the GUI thread after delay_ms. `context` owns the work: deleting it
    * cancels whatever has not run yet. */
-  inline void post(QObject * const context, object_ref const f, int const delay_ms)
+  inline std::mutex post_mutex;
+  inline QWidget *post_window{};
+  inline long long post_generation{};
+
+  inline long long enable_posts(QWidget *w)
   {
-    QTimer::singleShot(delay_ms, context, [f] { guard([&] { f.call(); }); });
+    std::lock_guard lock{post_mutex};
+    post_window = w;
+    return ++post_generation;
   }
 
-  /* Run f on the GUI thread's next loop iteration; safe from any thread. */
-  inline void post_from_any_thread(QObject * const context, object_ref const f)
+  inline void disable_posts()
   {
-    QMetaObject::invokeMethod(context, [f] { guard([&] { f.call(); }); }, Qt::QueuedConnection);
+    std::lock_guard lock{post_mutex};
+    post_window = nullptr;
+  }
+
+  inline bool post(long long generation, object_ref f, int delay_ms)
+  {
+    std::lock_guard lock{post_mutex};
+    if(!post_window || generation != post_generation) return false;
+    auto job = [f] { guard([&] { f.call(); }); };
+    if(delay_ms == 0)
+      return QMetaObject::invokeMethod(post_window, job, Qt::QueuedConnection);
+    QTimer::singleShot(delay_ms, post_window, job);
+    return true;
   }
 }

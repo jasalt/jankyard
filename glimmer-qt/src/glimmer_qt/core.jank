@@ -33,10 +33,9 @@
                   (swap! pending disj @job)
                   (work)))
     (swap! pending conj @job)
-    (let [context (w/ptr win)]
-      (if (zero? delay-ms)
-        (cpp/glimmer_qt.post_from_any_thread context @job)
-        (cpp/glimmer_qt.post context @job (cpp/cast cpp/int delay-ms))))
+    (when-not (cpp/glimmer_qt.post (cpp/cast cpp/long (:generation win)) @job (cpp/cast cpp/int delay-ms))
+      (swap! pending disj @job)
+      (throw (ex-info "glimmer-qt: window closed before scheduling" {})))
     nil))
 
 (defn later!
@@ -66,7 +65,7 @@
     (try
       ((:mount! lifecycle) win :window)
       (.show (w/ptr win))
-      (reset! window win)
+      (reset! window (assoc win :generation (cpp/glimmer_qt.enable_posts (w/ptr win))))
       (when on-ready (later! on-ready))
       (when auto-quit-ms (later! auto-quit-ms quit!))
       (reset! b/loop-running? true)
@@ -76,6 +75,7 @@
           (throw (ex-info "Qt event loop failed." {:exit-code result}))))
       (finally
         (reset! b/loop-running? false)
+        (cpp/glimmer_qt.disable_posts)
         (reset! window nil)
         (try
           ((:unmount! lifecycle))

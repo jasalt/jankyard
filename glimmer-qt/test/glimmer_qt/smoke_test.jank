@@ -10,7 +10,7 @@
             [glimmer-qt.counter :as counter]
             [glimmer-qt.hello :as hello]
             [glimmer-qt.todo :as todo])
-  (:include "cstdlib"))
+  (:include "cstdlib" "glimmer_qt/bridge.hpp"))
 
 (defonce results (atom {:pass 0 :fail 0}))
 
@@ -202,6 +202,13 @@
   (ui/run (fn [] [:label {:label "first"}]) :auto-quit-ms 500 :on-ready qt/quit!)
   (let [ms (elapsed-ms #(ui/run (fn [] [:label {:label "second"}]) :auto-quit-ms 1500))]
     (check "a run's timers die with it" true (>= ms 1400)))
+  ;; Model a poster suspended after reading @window, across teardown and reopen.
+  (let [old (atom nil)]
+    (ui/run (fn [] [:label]) :on-ready #(do (reset! old @qt/window) (qt/quit!)))
+    (ui/run (fn [] [:label]) :on-ready
+            #(do (check "an old generation cannot post to the new window" false
+                        (cpp/glimmer_qt.post (cpp/cast cpp/long (:generation @old)) qt/quit! 0))
+                 (qt/quit!))))
   (check "scheduling with no app running throws" true
          (try (qt/later! #(do)) false
               (catch cpp/jank.runtime.object_ref _ true)))
