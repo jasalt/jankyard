@@ -80,6 +80,10 @@ Behaviour:
 - **Handlers can change on any render.** Each event is connected once and
   calls whatever handler the latest render gave, so `:on-click (when ok? f)`
   works.
+- **Range props apply together.** A slider's or progress bar's `:min`, `:max`
+  and `:value` are set in that order, all three whenever one changes, so the
+  order in the props map doesn't matter and a value a narrower range clamped
+  comes back when the range widens.
 - **Controlled values compare old with new props.** An entry's `:text` is set
   only when the prop changes, so a re-render never clobbers typing.
 - **Adding widgets.** `glimmer-qt.widget/register!` adds a tag:

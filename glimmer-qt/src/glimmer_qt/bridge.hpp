@@ -174,7 +174,9 @@ namespace glimmer_qt
   {
     QSignalBlocker const block{ w };
     if(auto * const x = qobject_cast<QSlider *>(w)) x->setValue(v);
-    else if(auto * const x = qobject_cast<QProgressBar *>(w)) x->setValue(v);
+    /* A progress bar ignores an out-of-range value rather than clamping it. */
+    else if(auto * const x = qobject_cast<QProgressBar *>(w))
+      x->setValue(qBound(x->minimum(), v, x->maximum()));
   }
 
   inline void set_font(QWidget * const w, int const pixel_size, int const weight)
@@ -297,6 +299,13 @@ namespace glimmer_qt
     if(auto * const x = qobject_cast<QLabel *>(w)) return str(x->text());
     if(auto * const x = qobject_cast<QAbstractButton *>(w)) return str(x->text());
     if(auto * const x = qobject_cast<QLineEdit *>(w)) return str(x->text());
+    return jank::runtime::jank_nil;
+  }
+
+  inline object_ref value_of(QWidget * const w)
+  {
+    if(auto * const x = qobject_cast<QAbstractSlider *>(w)) return jank::runtime::make_box(x->value());
+    if(auto * const x = qobject_cast<QProgressBar *>(w)) return jank::runtime::make_box(x->value());
     return jank::runtime::jank_nil;
   }
 

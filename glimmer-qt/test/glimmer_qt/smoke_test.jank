@@ -99,6 +99,17 @@
                           (catch cpp/jank.runtime.object_ref _ true)
                           (finally (w/dispose! b)))))]))
 
+  (let [hi (r/atom 200)]
+    (app! "ranges" (fn [] [:vbox {}
+                           ;; :value listed first: still applied after the bounds
+                           [:slider {:id "s" :value 150 :min 100 :max @hi}]
+                           [:progress {:id "p" :value 150 :max @hi :min 100}]])
+          [#(check "value applied after its range" [150 150] [(a/value "s") (a/value "p")])
+           #(reset! hi 120)
+           #(check "a narrower range clamps it" [120 120] [(a/value "s") (a/value "p")])
+           #(reset! hi 200)
+           #(check "widening restores the prop's value" [150 150] [(a/value "s") (a/value "p")])]))
+
   (println "scheduling")
   ;; The first run quits at once, leaving its 500 ms backstop timer queued.
   (ui/run (fn [] [:label {:label "first"}]) :auto-quit-ms 500 :on-ready qt/quit!)

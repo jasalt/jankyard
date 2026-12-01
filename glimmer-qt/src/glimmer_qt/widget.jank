@@ -47,15 +47,17 @@
           :value [#(cpp/glimmer_qt.set_value (ptr %1) (cpp/cast cpp/int %2)) 0]}))
 
 ;; tag -> {:ctor (fn [] boxed QWidget*), :props {key [setter default]},
-;;         :events {key connect-fn}, :container? bool}
+;;         :events {key connect-fn}, :together [key ...], :container? bool}
 (defonce ^:private registry (atom {}))
 
 (defn register!
   "Add or replace the spec for `tag`: {:ctor (fn [] boxed QWidget*) :props {k [setter
   default]} :events {:on-x (fn [widget f])} :container? bool}, where a setter is
   (fn [widget value]) and `ptr` gives a widget's QWidget*. An event's fn connects
-  the Qt signal to `f` once, at creation. The registry is open, so an app can
-  add widgets of its own."
+  the Qt signal to `f` once, at creation. Props whose setters interact, like a
+  range and the value it clamps, can be listed in :together: they are applied
+  after the others, in that order, and all of them whenever one changes. The
+  registry is open, so an app can add widgets of its own."
   [tag spec]
   (swap! registry assoc tag spec)
   tag)
@@ -80,8 +82,10 @@
                                  {:checked [#(cpp/glimmer_qt.set_checked (ptr %1) (boolean %2)) false]})
                    :events {:on-toggle #(cpp/glimmer_qt.on_toggled (ptr %1) %2)}})
 (register! :slider {:ctor #(cpp/box (cpp/glimmer_qt.slider)) :props ranged
+                    :together [:min :max :value]
                     :events {:on-change #(cpp/glimmer_qt.on_value (ptr %1) %2)}})
-(register! :progress {:ctor #(cpp/box (cpp/glimmer_qt.progress)) :props ranged})
+(register! :progress {:ctor #(cpp/box (cpp/glimmer_qt.progress)) :props ranged
+                      :together [:min :max :value]})
 (register! :spacer {:ctor #(cpp/box (cpp/glimmer_qt.spacer)) :props common})
 
 (defn- spec! [tag]
@@ -92,8 +96,10 @@
   "Apply `props` to `w`: run each prop's setter, and point each :on-* event at
   its new handler (nil disconnects nothing, it just does nothing)."
   [tag w props]
-  (let [{setters :props events :events} (spec! tag)]
-    (doseq [[k v] props]
+  (let [{setters :props events :events together :together} (spec! tag)
+        grouped (set together)]
+    (doseq [[k v] (concat (remove #(grouped (key %)) props)
+                          (keep #(find props %) together))]
       (if (ui/handler-key? k)
         (if (contains? events k)
           (swap! (:handlers w) assoc k v)
@@ -129,11 +135,17 @@
   dropped. An entry's text is compared with the old prop, not the live text, so
   a render that repeats the old value leaves the user's typing alone."
   [tag w old-props new-props]
-  (let [setters (:props (spec! tag))
-        dropped (for [k (keys old-props)
-                      :when (not (contains? new-props k))]
-                  [k (when-not (ui/handler-key? k) (second (get setters k)))])]
-    (set-props! tag w (into (b/changed-props old-props new-props) dropped))))
+  (let [{setters :props together :together} (spec! tag)
+        prop-or-default #(if (contains? new-props %)
+                           (get new-props %)
+                           (when-not (ui/handler-key? %) (second (get setters %))))
+        changes (into (b/changed-props old-props new-props)
+                      (for [k (keys old-props)
+                            :when (not (contains? new-props k))]
+                        [k (prop-or-default k)]))]
+    (set-props! tag w (if (some #(contains? changes %) together)
+                        (into changes (for [k together] [k (prop-or-default k)]))
+                        changes))))
 
 (defn- container! [tag]
   (when-not (or (= :window tag) (:container? (spec! tag)))
