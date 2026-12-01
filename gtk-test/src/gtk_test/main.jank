@@ -1,0 +1,18 @@
+(ns gtk-test.main
+  (:include "gtk/gtk.h"))
+
+; GTK_WINDOW() is a C macro, and cpp/unsafe-cast refuses GtkWidget* -> GtkWindow*,
+; so expose the cast as a tiny inline function.
+(cpp/raw "inline GtkWindow *as_window(GtkWidget *w) { return GTK_WINDOW(w); }")
+
+(defn -main [& args]
+  (cpp/gtk_init)
+  (let [win (cpp/as_window (cpp/gtk_window_new))]
+    (cpp/gtk_window_set_title win "gtk-test")
+    (cpp/gtk_window_set_default_size win 320 200)
+    (cpp/gtk_window_set_child win (cpp/gtk_label_new "Hello from jank + GTK4"))
+    (cpp/gtk_window_present win)
+    ; Plain GTK4 main loop: iterate until the last toplevel window is closed.
+    ; (An exit-less loop/recur currently miscompiles under AOT, so keep a condition.)
+    (while (pos? (cpp/g_list_model_get_n_items (cpp/gtk_window_get_toplevels)))
+      (cpp/g_main_context_iteration cpp/nullptr true))))
