@@ -59,7 +59,8 @@
   range and the value it clamps, can be listed in :together: they are applied
   after the others, in that order, and all of them whenever one changes.
   Children are added, moved and removed through the widget's layout, so a
-  :container? widget must have a QBoxLayout. The registry is open, so an app
+  :container? widget must have a QBoxLayout (or be a QScrollArea around a
+  widget with one). The registry is open, so an app
   can add widgets of its own."
   [tag spec]
   (swap! registry assoc tag spec)
@@ -67,6 +68,7 @@
 
 (register! :vbox {:ctor #(cpp/box (cpp/glimmer_qt.box true)) :props boxes :container? true})
 (register! :hbox {:ctor #(cpp/box (cpp/glimmer_qt.box false)) :props boxes :container? true})
+(register! :scroll {:ctor #(cpp/box (cpp/glimmer_qt.scroll)) :props boxes :container? true})
 (register! :label {:ctor #(cpp/box (cpp/glimmer_qt.label))
                    :props (merge common text
                                  {:wrap [#(cpp/glimmer_qt.set_wrap (ptr %1) (boolean %2)) false]})})

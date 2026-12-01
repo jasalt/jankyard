@@ -58,6 +58,7 @@ test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 | Tag | Props | Events |
 |---|---|---|
 | `:vbox`, `:hbox` | `:spacing` `:padding` | |
+| `:scroll` | `:spacing` `:padding` (children stack at the top, scrolling) | |
 | `:label` | `:label` `:wrap` | |
 | `:button` | `:label` `:highlighted` | `:on-click` () |
 | `:entry` | `:text` `:placeholder` | `:on-change` (text), `:on-activate` () |
@@ -98,8 +99,9 @@ Behaviour:
   ```
 
   `(w/ptr w)` gives a widget's `QWidget*`. A `:container?` widget must have a
-  `QBoxLayout`, which holds its children; other kinds of container (a grid, a
-  scroll area) need their own child operations first.
+  `QBoxLayout`, which holds its children, or be a `QScrollArea` around a widget
+  that has one; other kinds of container (a grid, tabs) need their own child
+  operations first.
 
 `ui/run` options: `:title`, `:width`, `:height`, `:on-ready` (a thunk run on the
 GUI thread once the window shows) and `:auto-quit-ms`. The app quits when its
@@ -128,10 +130,10 @@ uses `QT_QPA_PLATFORM=offscreen` unless the variable is already set:
 DISPLAY=:99 QT_QPA_PLATFORM=xcb ./run-tests     # e.g. under Xvfb
 ```
 
-Status: 48 of 48 smoke assertions pass, on `offscreen` and on `xcb` (Xvfb).
+Status: 64 of 64 smoke assertions pass, on `offscreen` and on `xcb` (Xvfb).
 Besides the examples, the smoke test covers handlers that come and go, range
-props, prop resets, failed creation, exceptions from handlers, and scheduling
-across runs.
+props, prop resets, failed creation, exceptions from handlers, scheduling
+across runs, style sheets, combos and scrolling lists.
 The counter idles at about 66 MB RSS (13 MB binary).
 
 ### Nix-built jank on a non-Nix distro

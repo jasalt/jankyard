@@ -15,6 +15,7 @@
 #include <QMetaObject>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QTimer>
@@ -127,9 +128,23 @@ namespace glimmer_qt
     return w;
   }
 
+  /* The box holding a container's children; a scroll area's is inside it. */
   inline QBoxLayout *layout(QWidget * const w)
   {
+    if(auto * const s = qobject_cast<QScrollArea *>(w)) return layout(s->widget());
     return qobject_cast<QBoxLayout *>(w->layout());
+  }
+
+  /* A scroll area around a vertical box whose children sit at the top. */
+  inline QWidget *scroll()
+  {
+    auto * const s{ new QScrollArea{ holder() } };
+    s->setWidgetResizable(true);
+    s->setFrameShape(QFrame::NoFrame);
+    auto * const inner{ box(true) };
+    layout(inner)->setAlignment(Qt::AlignTop);
+    s->setWidget(inner);
+    return s;
   }
 
   inline QWidget *label() { return new QLabel{ holder() }; }
@@ -425,7 +440,8 @@ namespace glimmer_qt
 
   inline int children_of(QWidget * const w)
   {
-    return w->layout() ? w->layout()->count() : 0;
+    auto * const l{ layout(w) };
+    return l ? l->count() : 0;
   }
 
   /* Run f on the GUI thread after delay_ms. `context` owns the work: deleting it

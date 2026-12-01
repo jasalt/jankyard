@@ -162,6 +162,16 @@
            #(reset! items ["x" "y"])
            #(check "new items keep the selected index" ["x" 0] [(a/text "c") (a/value "c")])]))
 
+  (let [rows (r/atom [1 2 3])]
+    (app! "scroll" (fn [] [:vbox {}
+                           [:scroll {:id "list" :spacing 4}
+                            (for [n @rows] [:label {:key n :id (str "row-" n) :label (str n)}])]])
+          [#(check "rows go inside the scroll area" 3 (a/child-count "list"))
+           #(reset! rows [2 3 4])
+           #(check "and are replaced there" 3 (a/child-count "list"))
+           #(check "the new row is findable" "4" (a/text "row-4"))
+           #(check "the removed one is gone" false (a/exists? "row-1"))]))
+
   (println "errors")
   ;; jank code can throw any of three exception types; none may unwind through Qt
   (doseq [[label handler expected] [["a thrown value" #(throw (ex-info "boom" {:from :handler}))
