@@ -49,6 +49,12 @@ if [[ $jank_real == /nix/store/* ]]; then
   export JANK_EXTRA_FLAGS=" -Wl,--allow-shlib-undefined -Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2${JANK_EXTRA_FLAGS:+ $JANK_EXTRA_FLAGS}"
 fi
 
+# jank caches each compiled module by its .jank source, so a change to a header
+# it includes would go unnoticed: drop the cache when a header is newer.
+if [[ -d target/_cache && -n $(find src -name '*.hpp' -newer target/_cache) ]]; then
+  rm -rf target/_cache
+fi
+
 "$JANK" -O"$OPT" "${flags[@]}" -I src -L /usr/lib64 \
   --module-path "$GLIMMER/src:src:examples:test" \
   compile "glimmer-qt.$name" --name "$name"
