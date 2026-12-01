@@ -333,6 +333,11 @@ namespace glimmer_qt
     return str(w->font().toString());
   }
 
+  inline int unattached_count()
+  {
+    return holder()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly).size();
+  }
+
   inline int children_of(QWidget * const w)
   {
     return w->layout() ? w->layout()->count() : 0;

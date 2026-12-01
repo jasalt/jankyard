@@ -38,3 +38,8 @@
   [id]
   (with-widget [w id] [(cpp/glimmer_qt.expands w true) (cpp/glimmer_qt.expands w false)]))
 (defn child-count [id] (with-widget [w id] (cpp/glimmer_qt.children_of w)))
+
+(defn unattached-count
+  "How many widgets exist but were never attached to a window."
+  []
+  (cpp/glimmer_qt.unattached_count))

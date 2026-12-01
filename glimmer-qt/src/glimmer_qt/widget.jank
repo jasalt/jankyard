@@ -92,21 +92,29 @@
   (or (get @registry tag)
       (throw (ex-info (str "glimmer-qt: unknown tag " tag) {:tag tag}))))
 
+(defn- check-keys!
+  "Throw unless every key of `props` is a prop or event `tag` has."
+  [tag props]
+  (let [{setters :props events :events} (spec! tag)]
+    (doseq [k (keys props)]
+      (if (ui/handler-key? k)
+        (when-not (contains? events k)
+          (throw (ex-info (str "glimmer-qt: " tag " has no event " k) {:tag tag :event k})))
+        (when-not (contains? setters k)
+          (throw (ex-info (str "glimmer-qt: " tag " has no prop " k) {:tag tag :prop k})))))))
+
 (defn- set-props!
   "Apply `props` to `w`: run each prop's setter, and point each :on-* event at
   its new handler (nil disconnects nothing, it just does nothing)."
   [tag w props]
-  (let [{setters :props events :events together :together} (spec! tag)
+  (check-keys! tag props)
+  (let [{setters :props together :together} (spec! tag)
         grouped (set together)]
     (doseq [[k v] (concat (remove #(grouped (key %)) props)
                           (keep #(find props %) together))]
       (if (ui/handler-key? k)
-        (if (contains? events k)
-          (swap! (:handlers w) assoc k v)
-          (throw (ex-info (str "glimmer-qt: " tag " has no event " k) {:tag tag :event k})))
-        (if-let [[setter] (get setters k)]
-          (setter w v)
-          (throw (ex-info (str "glimmer-qt: " tag " has no prop " k) {:tag tag :prop k})))))))
+        (swap! (:handlers w) assoc k v)
+        ((first (get setters k)) w v)))))
 
 ;; --- the backend contract -----------------------------------------------------
 (defn create!
@@ -114,6 +122,8 @@
   connected once, to a dispatcher that calls the handler the latest render
   gave, so a handler may appear, change or go away on any render."
   [tag props]
+  ;; before allocating, so invalid hiccup costs no native widget
+  (check-keys! tag props)
   (let [{:keys [ctor events]} (spec! tag)
         handlers (atom {})
         ;; kept on the widget: Qt holds them in memory the GC doesn't scan
@@ -121,11 +131,20 @@
                                [k (fn [& args]
                                     (when-let [h (get @handlers k)]
                                       (apply h args)))]))
-        w {:tag tag :ptr (ctor) :handlers handlers :dispatchers dispatchers}]
-    (doseq [[k connect!] events]
-      (connect! w (get dispatchers k)))
-    (set-props! tag w props)
-    w))
+        w {:tag tag :ptr (ctor) :handlers handlers :dispatchers dispatchers}
+        done? (volatile! false)]
+    ;; finally, not catch: a setter can throw jank runtime errors (error_ref)
+    ;; as well as thrown values (object_ref)
+    (try
+      (doseq [[k connect!] events]
+        (connect! w (get dispatchers k)))
+      (set-props! tag w props)
+      (vreset! done? true)
+      w
+      (finally
+        ;; glimmer never sees a widget create! didn't return
+        (when-not @done?
+          (.deleteLater (ptr w)))))))
 
 (defn apply-props! [tag w props]
   (set-props! tag w props))
