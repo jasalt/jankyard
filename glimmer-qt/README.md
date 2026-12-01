@@ -126,7 +126,10 @@ uses `QT_QPA_PLATFORM=offscreen` unless the variable is already set:
 DISPLAY=:99 QT_QPA_PLATFORM=xcb ./run-tests     # e.g. under Xvfb
 ```
 
-Status: 18 of 18 smoke assertions pass, on `offscreen` and on `xcb` (Xvfb).
+Status: 48 of 48 smoke assertions pass, on `offscreen` and on `xcb` (Xvfb).
+Besides the examples, the smoke test covers handlers that come and go, range
+props, prop resets, failed creation, exceptions from handlers, and scheduling
+across runs.
 The counter idles at about 66 MB RSS (13 MB binary).
 
 ### Nix-built jank on a non-Nix distro
