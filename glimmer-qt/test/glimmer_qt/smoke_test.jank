@@ -33,6 +33,11 @@
           :auto-quit-ms 10000
           :on-ready #(steps! steps)))
 
+(defn- elapsed-ms [f]
+  (let [t0 (#'clojure.core/current-time)]
+    (f)
+    (/ (- (#'clojure.core/current-time) t0) 1e6)))
+
 (defn -main [& _]
   (app! "counter" counter/counter
         [#(check "starts at zero" "Count: 0" (a/text "count"))
@@ -72,6 +77,15 @@
                  ["Drive Qt from jank" "Write the README"]
                  [(a/text "done-2") (a/text "done-4")])
          #(check "deleted row's widget is gone" false (a/exists? "done-1"))])
+
+  (println "scheduling")
+  ;; The first run quits at once, leaving its 500 ms backstop timer queued.
+  (ui/run (fn [] [:label {:label "first"}]) :auto-quit-ms 500 :on-ready qt/quit!)
+  (let [ms (elapsed-ms #(ui/run (fn [] [:label {:label "second"}]) :auto-quit-ms 1500))]
+    (check "a run's timers die with it" true (>= ms 1400)))
+  (check "scheduling with no app running throws" true
+         (try (qt/later! #(do)) false
+              (catch cpp/jank.runtime.object_ref _ true)))
 
   (let [{:keys [pass fail]} @results]
     (println "----")

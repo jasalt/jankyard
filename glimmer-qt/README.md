@@ -94,7 +94,8 @@ Behaviour:
 GUI thread once the window shows) and `:auto-quit-ms`. The app quits when its
 window closes. `glimmer-qt.core/later!` runs work on the GUI thread; with no
 delay it is safe from any thread, which is what glimmer uses to move re-renders
-there.
+there. Work belongs to the running app: closing the window cancels what is
+still queued, and scheduling with no app running throws.
 
 ## Build and run
 

@@ -305,14 +305,16 @@ namespace glimmer_qt
     return w->layout() ? w->layout()->count() : 0;
   }
 
-  /* Run f on the GUI thread's next loop iteration; safe from any thread. */
-  inline void post(object_ref const f, int const delay_ms)
+  /* Run f on the GUI thread after delay_ms. `context` owns the work: deleting it
+   * cancels whatever has not run yet. */
+  inline void post(QObject * const context, object_ref const f, int const delay_ms)
   {
-    QTimer::singleShot(delay_ms, app(), [f] { guard([&] { f.call(); }); });
+    QTimer::singleShot(delay_ms, context, [f] { guard([&] { f.call(); }); });
   }
 
-  inline void post_from_any_thread(object_ref const f)
+  /* Run f on the GUI thread's next loop iteration; safe from any thread. */
+  inline void post_from_any_thread(QObject * const context, object_ref const f)
   {
-    QMetaObject::invokeMethod(app(), [f] { guard([&] { f.call(); }); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(context, [f] { guard([&] { f.call(); }); }, Qt::QueuedConnection);
   }
 }

@@ -20,23 +20,30 @@
 (defonce ^{:doc "The running app's window widget, or nil."} window (atom nil))
 
 ;; Work posted to the GUI thread, kept here until it runs: Qt holds the closure in
-;; memory the GC doesn't scan.
+;; memory the GC doesn't scan. The window is the work's Qt context, so closing it
+;; cancels what is still queued; only then are these roots dropped.
 (defonce ^:private pending (atom #{}))
 
 (defn- post! [delay-ms work]
-  (let [job (atom nil)]
+  (let [win @window
+        job (atom nil)]
+    (when-not win
+      (throw (ex-info "glimmer-qt: no running app to schedule work on" {})))
     (reset! job (fn []
                   (swap! pending disj @job)
                   (work)))
     (swap! pending conj @job)
-    (if (zero? delay-ms)
-      (cpp/glimmer_qt.post_from_any_thread @job)
-      (cpp/glimmer_qt.post @job (cpp/cast cpp/int delay-ms)))
+    (let [context (w/ptr win)]
+      (if (zero? delay-ms)
+        (cpp/glimmer_qt.post_from_any_thread context @job)
+        (cpp/glimmer_qt.post context @job (cpp/cast cpp/int delay-ms))))
     nil))
 
 (defn later!
   "Run zero-arg `work` on the GUI thread after `delay-ms`. A zero delay is safe
-  from any thread; a timer must be started on the GUI thread."
+  from any thread; a timer must be started on the GUI thread. Work belongs to
+  the running app: it is dropped if the window closes first, and scheduling
+  with no app running throws."
   ([work] (post! 0 work))
   ([delay-ms work] (post! delay-ms work)))
 
@@ -74,8 +81,8 @@
         (try
           ((:unmount! lifecycle))
           (finally
-            (reset! pending #{})
-            (cpp/glimmer_qt.destroy_window (w/ptr win))))))))
+            (cpp/glimmer_qt.destroy_window (w/ptr win))
+            (reset! pending #{})))))))
 
 (def backend
   {:name :qt-widgets
