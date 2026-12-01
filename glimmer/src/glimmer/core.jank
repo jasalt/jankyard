@@ -307,6 +307,29 @@
 
 ;; jank's subseq/rsubseq are not ported yet. Its sorted map is a std::map, so each
 ;; step looks up the neighbouring entry directly instead of walking from the start.
+(defmacro ^:private on-throw
+  "Evaluate `body`; should it throw, run `cleanup` and let the exception go on.
+  jank code throws three kinds of exception: thrown values (object_ref), jank
+  runtime errors (jank::error_ref) and C++ exceptions, and no one catch clause
+  takes them all, so this is upstream's (catch Throwable e cleanup (throw e))."
+  [cleanup & body]
+  `(let [done# (volatile! false)]
+     (try
+       (let [result# (do ~@body)]
+         (vreset! done# true)
+         result#)
+       (finally
+         (when-not @done# ~cleanup)))))
+
+(defmacro ^:private ignoring-errors
+  "Evaluate `body`, giving nil should it throw any kind of exception."
+  [& body]
+  `(try
+     ~@body
+     (catch cpp/jank.runtime.object_ref _# nil)
+     (catch cpp/jank.error_ref _# nil)
+     (catch cpp/std.exception _# nil)))
+
 (defn- entries-above
   "The entries of sorted map `sm` with a key > `r`, ascending (subseq)."
   [sm r]
@@ -428,12 +451,9 @@
                      (cond-> (assoc m :shown (assoc shown r slot))
                        (nil? later) (assoc :tail r)))))
         (when later
-          (try
+          (on-throw (swap! c #(assoc % :unordered true))
             (b/reorder-child! parent-tag parent-widget widget
-                              (when prev (inst-widget (val prev))))
-            (catch cpp/jank.runtime.object_ref error
-              (swap! c #(assoc % :unordered true))
-              (throw error))))))))
+                              (when prev (inst-widget (val prev))))))))))
 
 (defn- kept-mask
   "Which slots of a reordering keyed pass keep their rank: the reused ones along
@@ -587,7 +607,7 @@
           settle! (fn [i] (when-not (listed? i)
                             (dispose-tree! (nth published i))
                             (reset! (nth published i) nil)))]
-      (try
+      (on-throw (when-not (neg? @at) (settle! @at))
         (loop [i 0 current? true]
           (when (< i (count published))
             (if (or current? (listed? i))
@@ -596,10 +616,7 @@
                   (let [current? (identical? (:children @c) published)]
                     (when-not current? (settle! i))
                     (recur (inc i) current?)))
-              (recur (inc i) false))))
-        (catch cpp/jank.runtime.object_ref error
-          (when-not (neg? @at) (settle! @at))
-          (throw error))))))
+              (recur (inc i) false))))))))
 
 ;; --- children passes ---------------------------------------------------------
 (defn- reconcile-positional-children!
@@ -785,7 +802,7 @@
             new {:type :native :tag tag :props props :applied applied
                  :handlers handlers :widget widget :children []}
             replacing? (and inst (= (:type inst) :native))]
-        (try
+        (on-throw (b/dispose-widget! widget)
           (if replacing?
             (do
               ;; native -> native of another tag: the old widget goes, and the
@@ -803,10 +820,7 @@
                 (dispose-tree! inst-atom)
                 (destroy-inst! inst-atom parent-widget parent-tag)
                 (reset! inst-atom (not-empty (select-keys inst [:key :index]))))
-              (b/append-child! parent-tag parent-widget widget)))
-          (catch cpp/jank.runtime.object_ref error
-            (b/dispose-widget! widget)
-            (throw error)))
+              (b/append-child! parent-tag parent-widget widget))))
         (reset! inst-atom new)
         ;; The append is the only way a slot gains a widget. A gain in order, as
         ;; every one of a mount is, writes over the map read for its rank unless
@@ -944,14 +958,10 @@
   subscriptions detached before the error propagates."
   [container-widget container-tag hiccup]
   (let [root (atom nil)]
-    (try
+    (on-throw (do (dispose-tree! root)
+                  (ignoring-errors (destroy-inst! root container-widget container-tag)))
       (reconcile-el! container-widget container-tag hiccup root nil)
-      root
-      (catch cpp/jank.runtime.object_ref error
-        (dispose-tree! root)
-        (try (destroy-inst! root container-widget container-tag)
-             (catch cpp/jank.runtime.object_ref _ nil))
-        (throw error)))))
+      root)))
 
 (defn unmount!
   "Remove a mounted root (the atom returned by mount) from its container, tearing

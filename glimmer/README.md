@@ -54,7 +54,7 @@ JANK=/path/to/jank ./run-tests
 The suite runs under jank's JIT (`jank run-main`). It needs no toolkit and no
 display.
 
-Status: 125 tests, 1127 of 1129 assertions pass. The two failures are
+Status: 126 tests, 1133 of 1135 assertions pass. The two failures are
 `revealing-rows-scales-near-linearly` for `:shared` and `:parent`: revealing
 4000 rows one by one takes 25 to 29 times as long as 500, against a bound of 25.
 The remaining superlinear cost is jank's `sorted-map`, which copies its whole
@@ -93,8 +93,11 @@ jank is Clojure on a C++ host. These are the differences from the jolt version
 - **`subseq`/`rsubseq`** are unported stubs in jank. The reconciler's placement
   index walks its sorted map with `std::map::upper_bound`/`lower_bound` through
   a short `cpp/raw` helper instead.
-- **Exceptions:** `(catch Throwable e)` becomes
-  `(catch cpp/jank.runtime.object_ref e)`, which catches any value jank throws.
+- **Exceptions:** jank code throws three kinds: thrown values
+  (`cpp/jank.runtime.object_ref`), jank runtime errors (`cpp/jank.error_ref`)
+  and C++ exceptions (`cpp/std.exception`), and no single catch clause takes
+  them all. Upstream's `(catch Throwable e cleanup (throw e))` becomes a
+  `finally` that runs the cleanup unless the body completed.
 - **Tests:** `(thrown? Exception x)` becomes `(thrown? x)` (jank's
   clojure.test form), threads become `future`s, `java.util.Random` becomes a
   small seeded LCG, and `System/nanoTime` becomes jank's `current-time`.

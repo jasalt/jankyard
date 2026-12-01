@@ -29,6 +29,19 @@
     (is (empty? @(:watches cell)))
     (is (empty? (mock/children win)))))
 
+(deftest a-runtime-error-unwinds-a-partial-mount-too
+  ;; jank throws its runtime errors (jank::error_ref) and C++ exceptions as well
+  ;; as thrown values; the mount's cleanup must run for all of them
+  (doseq [bad-value [(str "not a number") (fn [])]]
+    (let [cell (r/atom 0) win (mock/widget :window {})
+          bad (fn [] @cell [:label {:label (+ 1 bad-value)}])]
+      (is (= :threw (try (ui/mount win :window [:vbox [bad]]) :returned
+                         (catch cpp/jank.runtime.object_ref _ :threw)
+                         (catch cpp/jank.error_ref _ :threw)
+                         (catch cpp/std.exception _ :threw))))
+      (is (empty? @(:watches cell)))
+      (is (empty? (mock/children win))))))
+
 (deftest conditional-subscriptions-and-nil-components-dispose-immediately
   (let [show (r/atom true) cell (r/atom "value") win (mock/widget :window {})
         root (ui/mount win :window [(fn [] (when @show [:label {:label @cell}]))])]
