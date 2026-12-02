@@ -34,10 +34,10 @@ draft and a reproduction in the dated directories here (see the last section).
 
 ## Not filed
 
-`flush`, `newline`, `load-file`, `subseq`/`rsubseq` and the timeout arity of
-`deref` are `TODO`s in jank's `clojure.core`. A maintainer comment on #638
-says GitHub issues aren't meant to track `clojure.core` parity; the `TODO`s
-do. The workarounds here: glimmer polls for a timed `deref`, and walks its
+`flush`, `newline`, `load-file`, `load-string`, `subseq`/`rsubseq` and the
+timeout arity of `deref` are `TODO`s in jank's `clojure.core`. A maintainer
+comment on #638 says GitHub issues aren't meant to track `clojure.core`
+parity; the `TODO`s do. The workarounds here: glimmer polls for a timed `deref`, and walks its
 sorted map with `std::map` bounds through `cpp/raw` instead of `subseq`. With
 jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 `load-file`.
@@ -54,6 +54,7 @@ jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 | [`2026-12-02-jank-catch-default-binds-nil`](2026-12-02-jank-catch-default-binds-nil/) | `(catch :default e ...)` binds `e` to nil, so the exception can't be inspected or rethrown |
 | [`2026-12-02-jank-nrepl-output-capture`](2026-12-02-jank-nrepl-output-capture/) | nREPL output capture redirects the whole process's stdout and stderr, taking other threads' output |
 | [`2026-12-02-jank-module-cache-freshness`](2026-12-02-jank-module-cache-freshness/) | The compiled-module cache is reused after a header the module `:include`s changes |
+| [`2026-12-02-jank-nrepl-syntax-quote-splice`](2026-12-02-jank-nrepl-syntax-quote-splice/) | Over nREPL, a `defmacro` whose syntax-quote uses `~@` fails: "`clojure.core/concat*` is private" |
 
 Each was reproduced on 2026-12-02 with jank built from `main` at `15a4be9`
 (2026-11-27), clang and LLVM 23.1.0, Fedora 44 x86_64.

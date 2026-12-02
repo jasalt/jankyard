@@ -1,0 +1,14 @@
+(ns repro.core
+  "An nREPL server, kept up for a minute."
+  (:require [jank.nrepl.server.core :as nrepl])
+  (:include "unistd.h"))
+
+(defmacro in-file
+  "A macro with ~@, defined in a loaded file: works."
+  [& body]
+  `(do ~@body))
+
+(defn -main [& _]
+  (when-let [err @(nrepl/background-main)]
+    (throw err))
+  (cpp/usleep 60000000))
