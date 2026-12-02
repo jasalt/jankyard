@@ -10,5 +10,23 @@ for f in $(pkg-config --cflags --libs Qt6Widgets); do
     -l*) flags+=("$f") ;;
   esac
 done
-exec "${JANK:-jank}" "${flags[@]}" -L "$(pkg-config --variable=libdir Qt6Widgets)" \
+# Fedora system Qt can need a newer glibc than the Nix compiler's loader.
+# Patch a project-local compiler, not the Nix store or the caller's environment.
+jank=$(command -v "${JANK:-jank}") || { echo 'Set JANK to a jank executable' >&2; exit 1; }
+real=$(readlink -f "$jank")
+if [[ $real == /nix/store/* && $(pkg-config --variable=libdir Qt6Widgets) == /usr/lib64 ]]; then
+  bin=$(dirname "$real")
+  sys=$PWD/target/jank-sys
+  if [[ ! -x $sys/bin/jank || $(readlink "$sys/lib") != "$(dirname "$bin")/lib" ]]; then
+    mkdir -p "$sys/bin"
+    install -m755 "$bin/.jank-wrapped" "$sys/bin/.jank-wrapped"
+    patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 \
+      --set-rpath "/usr/lib64:$(patchelf --print-rpath "$bin/.jank-wrapped")" "$sys/bin/.jank-wrapped"
+    ln -sfn "$(dirname "$bin")/lib" "$sys/lib"
+    { sed '$d' "$real"; printf 'exec %q "$@"\n' "$sys/bin/.jank-wrapped"; } > "$sys/bin/jank"
+    chmod +x "$sys/bin/jank"
+  fi
+  jank=$sys/bin/jank
+fi
+exec "$jank" "${flags[@]}" -L "$(pkg-config --variable=libdir Qt6Widgets)" \
   -I src -I "$slip/vendor/SlugHorn" --module-path "src:$slip/src" run-main feedback.main -- "$@"
