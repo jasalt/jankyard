@@ -1,0 +1,3 @@
+[submodule "slipstream/vendor/SlugHorn"]
+	path = slipstream/vendor/SlugHorn
+	url = https://github.com/AlphaPixel/SlugHorn
