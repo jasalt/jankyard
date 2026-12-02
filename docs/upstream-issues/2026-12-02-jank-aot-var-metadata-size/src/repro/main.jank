@@ -1,0 +1,60 @@
+;; In an AOT-compiled program, Var metadata is stored as a source string and read
+;; back with `read-string` on first use (lazy_meta -> _jank_eval_str). The reader
+;; attaches :jank/source to every form it reads, including the metadata map, the
+;; arglist vectors and each symbol in them, so those positions are retained.
+(ns repro.main
+  (:include "gc/gc.h" "gc/gc_mark.h"))
+
+(cpp/raw "namespace repro {
+inline long reachable_kib() {
+  GC_gcollect();
+  size_t total{};
+  GC_alloc_lock();
+  GC_enumerate_reachable_objects_inner([](void *, size_t bytes, void *sum) { *static_cast<size_t *>(sum) += bytes; }, &total);
+  GC_alloc_unlock();
+  return static_cast<long>(total / 1024);
+} }")
+
+;; Bytes of reachable GC objects (not heap blocks in use).
+(defn live-kib [] (cpp/repro.reachable_kib))
+
+(defn forms [x] (tree-seq coll? seq x))
+
+(defn core-vars [] (vec (vals (ns-interns 'clojure.core))))
+
+;; The same values, rebuilt without metadata on the nested forms.
+(defn strip-reader-meta [form]
+  (let [form (cond
+               (vector? form) (mapv strip-reader-meta form)
+               (map? form) (into {} (map (fn [[k v]] [(strip-reader-meta k) (strip-reader-meta v)])) form)
+               (seq? form) (apply list (map strip-reader-meta form))
+               :else form)]
+    (cond-> form (some? (meta form)) (with-meta nil))))
+
+(defn report []
+  (let [m (meta #'map)]
+    (println "(:arglists (meta #'map)):" (pr-str (:arglists m)))
+    (println "(meta (meta #'map)):" (pr-str (meta m)))
+    (println "meta of the first symbol in those arglists:"
+             (pr-str (meta (first (filter symbol? (rest (forms (:arglists m))))))))
+    (println "clojure.core vars:" (count (core-vars))
+             "| forms in their metadata:" (reduce + (map (comp count forms meta) (core-vars)))
+             "| forms carrying metadata:"
+             (reduce + (map #(count (filter (comp some? meta) (forms (meta %)))) (core-vars))))))
+
+(defn strip-all! []
+  (doseq [v (core-vars)]
+    (some->> (meta v) strip-reader-meta (reset-meta! v))))
+
+(defn drop-all! []
+  (doseq [v (core-vars)]
+    (reset-meta! v (select-keys (meta v) [:dynamic :private :macro]))))
+
+(defn -main [& _]
+  (report)
+  (let [a (live-kib)
+        _ (strip-all!)
+        b (live-kib)
+        _ (drop-all!)
+        c (live-kib)]
+    (println "reachable KiB: realized" a "| metadata on nested forms removed" b "| metadata removed" c)))
