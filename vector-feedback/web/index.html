@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Picture Plane — Vector Feedback</title>
+<style>
+:root {color-scheme:dark;font:14px monospace;background:#020306;color:#a6d6f2}
+body {margin:0;height:100dvh;display:grid;grid-template-rows:auto 1fr auto}
+header,footer {padding:.6em 2vw;display:flex;align-items:center;gap:1em;flex-wrap:wrap;background:#040910}
+header output {margin-left:auto;color:#63efba} canvas {display:block;width:100%;height:100%;min-height:0;touch-action:none}
+button {font:inherit;cursor:pointer} #error {color:salmon}
+</style>
+<header><strong>PICTURE PLANE / VECTOR FEEDBACK</strong><output id="status">Starting Wasm…</output></header>
+<canvas aria-label="Animated projective vector feedback trail"></canvas>
+<footer><span>Left drag pan · right tilt · middle roll · wheel zoom</span>
+<button data-action="1">Pause / Space</button><button data-action="2">Reset / R</button>
+<button data-action="4">−</button><button data-action="3">+</button><output id="depth"></output><span id="error" role="alert"></span></footer>
+<script>
+(async () => {
+  const bytes = Uint8Array.from(atob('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'), c=>c.charCodeAt(0));
+  const {instance} = await WebAssembly.instantiate(bytes, {env:{cos:Math.cos,sin:Math.sin}});
+  const m=instance.exports, contours=[[[-1.1799999475479126, -0.6800000071525574], [1.1799999475479126, -0.6800000071525574], [1.1799997091293335, 0.6800000071525574], [-1.1799999475479126, 0.6800000071525574], [-1.1799999475479126, -0.6800000071525574]], [[-0.11999999731779099, 0.0], [0.11999999731779099, 0.0]], [[0.0, -0.11999999731779099], [0.0, 0.11999999731779099]]];
+  m.reset();
+  const history=new Float64Array(m.memory.buffer,m.matrices(),78*9);
+  const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d',{alpha:false});
+  if (!ctx) throw Error('Canvas 2D unavailable');
+  const status=document.querySelector('#status'), depth=document.querySelector('#depth');
+  let previous=null, sample=null, samples=0, fps='--', drag=null;
+  function action(id,dx=0,dy=0) { m.control(id,dx,dy); }
+  for(const button of document.querySelectorAll('button')) button.onclick=()=>action(+button.dataset.action);
+  window.addEventListener('keydown', e=>{
+    const id={' ':1,r:2,'+':3,'=':3,'-':4}[e.key.toLowerCase()];
+    if(id && !(e.target.tagName==='BUTTON' && e.key===' ')) { e.preventDefault(); if(!e.repeat) action(id); }
+  });
+  canvas.oncontextmenu=e=>e.preventDefault();
+  canvas.onpointerdown=e=>{
+    const id=[5,7,6][e.button]; if(!id || drag) return;
+    canvas.setPointerCapture(e.pointerId); drag={id,pointer:e.pointerId,x:e.clientX,y:e.clientY};
+  };
+  canvas.onpointermove=e=>{
+    if(!drag || drag.pointer!==e.pointerId) return;
+    const scale=Math.min(canvas.clientWidth/3.2,canvas.clientHeight/2);
+    if(scale) action(drag.id,(e.clientX-drag.x)/scale,(drag.y-e.clientY)/scale);
+    drag.x=e.clientX;drag.y=e.clientY;
+  };
+  canvas.onlostpointercapture=()=>{drag=null};
+  canvas.addEventListener('wheel',e=>{e.preventDefault();action(8,0,-Math.sign(e.deltaY))},{passive:false});
+  document.addEventListener('visibilitychange',()=>{previous=sample=null;samples=0;fps='--'});
+  function draw(now) {
+    const count=m.advance(previous===null?1/60:(now-previous)/1000); previous=now;
+    const dpr=window.devicePixelRatio || 1;
+    const w=Math.max(1,Math.round(canvas.clientWidth*dpr)), h=Math.max(1,Math.round(canvas.clientHeight*dpr));
+    if(canvas.width!==w || canvas.height!==h) {canvas.width=w;canvas.height=h}
+    const s=Math.min(w/3.2,h/2), time=m.seconds();
+    ctx.globalCompositeOperation='source-over';ctx.fillStyle='#020306';ctx.fillRect(0,0,w,h);
+    ctx.globalCompositeOperation='lighter';
+    for(let n=0;n<count;n++) {
+      const [a,b,c,d,e,f,g,j,k]=history.subarray(9*n,9*n+9);
+      const gain=1.224*Math.pow(.955,n), phase=n*.13+time*.12;
+      const light=t=>Math.round(255*(1-Math.exp(-gain*(.55+.45*Math.cos(phase+t)))));
+      ctx.strokeStyle=`rgb(${light(0)},${light(2.1)},${light(4.2)})`;
+      const det=a*(e*k-f*j)-b*(d*k-f*g)+c*(d*j-e*g);
+      ctx.lineWidth=Math.min(8*dpr,Math.max(.01,.003*s*Math.sqrt(Math.abs(det/(k*k*k)))));
+      ctx.beginPath();
+      for(const contour of contours) for(let i=1;i<contour.length;i++) {
+        let [x,y]=contour[i-1],[u,v]=contour[i];
+        let z=g*x+j*y+k,q=g*u+j*v+k;
+        const near=1e-5;
+        if(z<near && q<near) continue;
+        if(z<near || q<near) {
+          const t=(near-z)/(q-z), ix=x+t*(u-x), iy=y+t*(v-y);
+          if(z<near) {x=ix;y=iy;z=near} else {u=ix;v=iy;q=near}
+        }
+        ctx.moveTo(w/2+s*(a*x+b*y+c)/z,h/2-s*(d*x+e*y+f)/z);
+        ctx.lineTo(w/2+s*(a*u+b*v+c)/q,h/2-s*(d*u+e*v+f)/q);
+      }
+      ctx.stroke();
+    }
+    if(sample===null) sample=now;
+    else if(++samples && now-sample>=500) {fps=(1000*samples/(now-sample)).toFixed(1);samples=0;sample=now}
+    status.textContent=`${m.isPaused()?'PAUSED':'LIVE'} / ${fps} FPS`;
+    depth.textContent=`tail ${m.depth()}`;
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+})().catch(err=>{document.querySelector('#status').textContent='Stopped';document.querySelector('#error').textContent=String(err)});
+</script></html>

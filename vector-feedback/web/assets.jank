@@ -1,0 +1,10 @@
+(require '[feedback.motif :as motif] '[feedback.model :as model] '[clojure.string :as str])
+
+;; Numeric vectors only: emit JSON without adding a JSON runtime dependency.
+(defn json [v] (if (vector? v) (str "[" (str/join "," (map json v)) "]") (str v)))
+(println (json (motif/contours)))
+;; Independent parity witness: edit the camera mid-trail, then accumulate ticks.
+(let [step #(model/advance % model/tick)
+      s (nth (iterate step model/initial) 32)
+      s (-> s (model/control :tilt 0.3 -0.2) (model/control :pan -0.1 0.4))]
+  (println (json (:history (nth (iterate step s) 29)))))

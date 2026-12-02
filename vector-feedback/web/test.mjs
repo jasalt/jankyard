@@ -1,0 +1,47 @@
+// Node >= 22 and Chromium; no npm dependencies. Usage: node web/test.mjs [/path/to/chromium]
+import { readFile, mkdtemp } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const binary = process.argv[2] || 'chromium';
+const profile = await mkdtemp(`${tmpdir()}/feedback-`);
+const chrome = spawn(binary, ['--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage',
+  `--user-data-dir=${profile}`,'--remote-debugging-port=0',`file://${root}/web/index.html`],
+  { stdio: 'ignore' });
+let ws;
+try {
+  for (let n=0;n<100;n++) {
+    try { if (await readFile(`${profile}/DevToolsActivePort`,'utf8')) break; } catch { await new Promise(r=>setTimeout(r,50)); }
+  }
+  const port=(await readFile(`${profile}/DevToolsActivePort`,'utf8')).split('\n')[0];
+  const pages=await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const url=pages.find(p=>p.type==='page' && p.url.endsWith('web/index.html')).webSocketDebuggerUrl;
+  ws=new WebSocket(url); await new Promise((ok,fail)=>{ws.onopen=ok;ws.onerror=fail});
+  const pending=new Map();let id=0;
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.id){pending.get(m.id)(m);pending.delete(m.id)}};
+  async function evaluate(expression) {
+    const n=++id,result=new Promise(r=>pending.set(n,r));
+    ws.send(JSON.stringify({id:n,method:'Runtime.evaluate',params:{expression,returnByValue:true}}));
+    const response=await result;
+    if(response.result.exceptionDetails) throw Error(JSON.stringify(response.result.exceptionDetails));
+    return response.result.result.value;
+  }
+  async function text(id) {return evaluate(`document.querySelector('#${id}').textContent`)}
+  for(let n=0;n<100;n++) {if((await text('status')).match(/[0-9.]+ FPS/))break;await new Promise(r=>setTimeout(r,50))}
+  assert.match(await text('status'),/LIVE \/ [0-9.]+ FPS/);
+  assert.equal(await text('error'),''); assert.equal(await text('depth'),'tail 48');
+  await evaluate(`document.querySelector('[data-action="1"]').click();document.querySelector('[data-action="3"]').click()`);
+  await new Promise(r=>setTimeout(r,100));
+  assert.match(await text('status'),/PAUSED/); assert.equal(await text('depth'),'tail 58');
+  const screenshot=await evaluate(`document.querySelector('canvas').toDataURL().split(',')[1]`);
+  await evaluate(`document.querySelector('[data-action="2"]').click()`);
+  await new Promise(r=>setTimeout(r,80));
+  assert.equal(await text('depth'),'tail 48');
+  const restarted=await evaluate(`document.querySelector('canvas').toDataURL().split(',')[1]`);
+  assert.notEqual(screenshot,restarted);
+  console.log(`Browser smoke passed (${await text('status')}, ${Buffer.byteLength(screenshot,'base64')} byte PNG)`);
+} finally {ws?.close();chrome.kill();}
