@@ -6,6 +6,8 @@
 
 This differs from [`../emscripten-flappybird`](../emscripten-flappybird/), which ports a *different* game (raylib-jlt) with static pointer-free state and no `clojure.core`. Here, the code running in the browser is the same code that runs on the desktop.
 
+[`../vector-feedback/web`](../vector-feedback/web/) takes the same small-subset approach as `emscripten-flappybird`. The [repository README](../README.md#wasm-demos) compares the two approaches.
+
 ## What is in the page
 
 | Part | Source | Notes |

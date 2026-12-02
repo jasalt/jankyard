@@ -6,6 +6,8 @@ Open `index.html` directly in a browser with **WebAssembly memory64 and WebGL2**
 
 `aot/plane_model.jank` runs in the browser: host Jank emits C++ for its control and advance functions; Emscripten compiles those arities to wasm64. The browser-oriented Jank model uses native numeric interop rather than the desktop model’s maps/Vars; they are checked against each other, not claimed to be the same binary. WebGL2 draws the picture plane as a Slipstream/Slug shape, with band/curve textures exported at build time, and a fragment hook shades the feedback trail from the model’s history matrices. JavaScript instantiates the embedded module, handles browser input, schedules frames and submits draws. See [boundary.md](boundary.md).
 
+This is the small-subset way to run jank on wasm. [`jank-flappy-wasm`](../../jank-flappy-wasm/) takes the other approach: the full runtime and `clojure.core`, running jank's unmodified flappy-bird example ([live demo](https://janky-bird-wasm.pages.dev)). The [repository README](../../README.md#wasm-demos) compares the two.
+
 ## Rebuild and test
 
 From `vector-feedback`, with the host Jank executable and its matching source and packaged headers (tested `15a4be957`), Emscripten 6.0.9, Python 3 and the **patched collector** from the [collector build instructions](wasm/collector/README.md):
