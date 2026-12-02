@@ -1,0 +1,17 @@
+(require '[slipstream.core :as ss])
+
+(ss/with-path [p]
+  (ss/path-command! p [:move-to 0 0])
+  (ss/path-command! p [:line-to 3 4])
+  (assert (< (abs (- 5 (ss/arc-length p))) 0.0001))
+  (let [{:keys [x y]} (ss/sample p 0.5)]
+    (assert (< (abs (- x 1.5)) 0.0001))
+    (assert (< (abs (- y 2)) 0.0001)))
+  (ss/path-command! p [:begin-path])
+  (ss/path-command! p [:rect 0 0 2 3])
+  (assert (< (abs (- 10 (ss/arc-length p))) 0.0001))
+  (assert (try (ss/path-command! p [:line-to 1]) false (catch cpp/jank.runtime.object_ref _ true)))
+  (ss/destroy! p)
+  (assert (try (ss/arc-length p) false (catch cpp/jank.runtime.object_ref _ true))))
+
+(println "Slipstream path tests passed")

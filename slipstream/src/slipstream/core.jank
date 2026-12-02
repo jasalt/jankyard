@@ -1,0 +1,63 @@
+(ns slipstream.core)
+
+(cpp/raw "#include <slughorn/canvas.hpp>")
+
+;; Paths are single-owner, thread-confined resources. Aliases share the cell.
+(defn make-path []
+  (atom (cpp/box (cpp/new cpp/slughorn.canvas.Path))))
+
+(defn- live [path]
+  (or @path (throw (ex-info "path is destroyed" {}))))
+
+(defn destroy! [path]
+  (when-let [box @path]
+    (reset! path nil)
+    (cpp/delete (cpp/unbox (:* cpp/slughorn.canvas.Path) box)))
+  path)
+
+(defmacro with-path [[path] & body]
+  `(let [~path (make-path)]
+     (try ~@body (finally (destroy! ~path)))))
+
+(def ^:private arities
+  {:begin-path 0 :clear 0 :save 0 :restore 0 :reset-transform 0
+   :translate 2 :rotate 1 :scale 2 :move-to 2 :line-to 2 :quad-to 4
+   :bezier-to 6 :close 0 :rect 4 :rounded-rect 5 :circle 3 :ellipse 4 :arc-to 5})
+
+(defn path-command! [path command]
+  (let [p (cpp/unbox (:* cpp/slughorn.canvas.Path) (live path))
+        tag (first command)
+        n (get arities tag)]
+    (when-not (and (vector? command) n (= (inc n) (count command))
+                   (every? number? (rest command)))
+      (throw (ex-info "invalid path command" {:command command})))
+    (let [[a b c d e f] (rest command)]
+      (case tag
+        (:begin-path :clear) (do (cpp/.clear p) nil)
+        :save (do (cpp/.save p) nil)
+        :restore (do (cpp/.restore p) nil)
+        :reset-transform (do (cpp/.resetTransform p) nil)
+        :translate (do (cpp/.translate p a b) nil)
+        :rotate (do (cpp/.rotate p a) nil)
+        :scale (do (cpp/.scale p a b) nil)
+        :move-to (do (cpp/.moveTo p a b) nil)
+        :line-to (do (cpp/.lineTo p a b) nil)
+        :quad-to (do (cpp/.quadTo p a b c d) nil)
+        :bezier-to (do (cpp/.bezierTo p a b c d e f) nil)
+        :close (do (cpp/.closePath p) nil)
+        :rect (do (cpp/.rect p a b c d) nil)
+        :rounded-rect (do (cpp/.roundedRect p a b c d e) nil)
+        :circle (do (cpp/.circle p a b c) nil)
+        :ellipse (do (cpp/.ellipse p a b c d) nil)
+        :arc-to (do (cpp/.arcTo p a b c d e) nil))))
+  path)
+
+(defn arc-length [path]
+  (cpp/.arcLength (cpp/unbox (:* cpp/slughorn.canvas.Path) (live path))))
+
+(defn sample [path t]
+  (let [p (cpp/unbox (:* cpp/slughorn.canvas.Path) (live path))
+        s (cpp/.sample p t)
+        point (cpp/.-point s)]
+    {:x (cpp/.-x point) :y (cpp/.-y point) :angle (cpp/.-angle s)
+     :arc-length (cpp/.-arcLength s)}))
