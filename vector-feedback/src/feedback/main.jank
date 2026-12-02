@@ -1,0 +1,68 @@
+(ns feedback.main
+  (:require [feedback.model :as m] [slipstream.core :as path]))
+
+(cpp/raw "#include <feedback/window.hpp>")
+
+;; Convert this straight-edged motif once, at its arc-length breakpoints.
+;; No path handles or pointers survive initialization.
+(defn geometry! [box]
+  (let [w (cpp/unbox (:* cpp/feedback.Window) box)]
+    (doseq [[commands lengths close?]
+            [[[[:rect -1.18 -0.68 2.36 1.36]] [0 2.36 3.72 6.08] true]
+             [[[:move-to -0.12 0] [:line-to 0.12 0]] [0 0.24] false]
+             [[[:move-to 0 -0.12] [:line-to 0 0.12]] [0 0.24] false]]]
+      (path/with-path [p]
+        (doseq [cmd commands] (path/path-command! p cmd))
+        (let [length (path/arc-length p)]
+          (doseq [s lengths]
+            (let [{:keys [x y]} (path/sample p (/ s length))]
+              (if (zero? s) (cpp/.move w x y) (cpp/.line w x y)))))
+        (when close? (cpp/.closeContour w))))))
+
+(def actions [nil :pause :reset :longer :shorter :pan :tilt :roll :zoom])
+(defn poll [box state]
+  (let [w (cpp/unbox (:* cpp/feedback.Window) box)]
+    (loop [s state]
+      (let [e (cpp/.pop w) k (cpp/.-kind e)]
+        (if (zero? k) s
+          (recur (m/control s (nth actions k) (cpp/.-dx e) (cpp/.-dy e))))))))
+
+(defn draw! [box {:keys [history time paused tail zoom roll yaw pitch]}]
+  (let [w (cpp/unbox (:* cpp/feedback.Window) box)]
+    (cpp/.begin w)
+    (doseq [[n [a b c d e f g h i]] (map-indexed vector history)]
+      (cpp/.layer w n time a b c d e f g h i))
+    (cpp/.finish w paused tail zoom roll yaw pitch)))
+
+(defn options [args]
+  (loop [[flag value & more] args opts {}]
+    (if-not flag
+      (if (and (:capture opts) (not (:frames opts)))
+        (throw (ex-info "--capture requires --frames" {})) opts)
+      (do
+        (when-not value (throw (ex-info "missing option value" {:flag flag})))
+        (recur more
+               (case flag
+                 "--capture" (assoc opts :capture value)
+                 "--frames" (let [n (parse-long value)]
+                              (when-not (and n (pos? n)) (throw (ex-info "expected positive frame count" {})))
+                              (assoc opts :frames n))
+                 (throw (ex-info "unknown option" {:flag flag}))))))))
+
+(defn -main [& args]
+  (let [{:keys [frames capture]} (options args)]
+    (cpp/feedback.init)
+    (let [w (cpp/new cpp/feedback.Window) box (cpp/box w)]
+      (try
+        (geometry! box)
+        (cpp/.show w)
+        (loop [state m/initial n 1]
+          (cpp/QCoreApplication.processEvents)
+          (when (cpp/.isVisible w)
+            (let [s (m/advance (poll box state) (if frames m/tick (cpp/.elapsed w)))]
+              (draw! box s)
+              (if (= n frames)
+                (when (and capture (not (cpp/.capture w capture)))
+                  (throw (ex-info "could not write capture" {:path capture})))
+                (do (when-not frames (cpp/QThread.msleep 12)) (recur s (inc n)))))))
+        (finally (cpp/delete w))))))

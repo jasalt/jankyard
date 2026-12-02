@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+slip=${SLIPSTREAM:-../slipstream}
+pkg-config --exists Qt6Widgets || { echo 'Qt6Widgets development files required' >&2; exit 1; }
+flags=()
+for f in $(pkg-config --cflags --libs Qt6Widgets); do
+  case $f in
+    -I*|-D*|-L*) flags+=("${f:0:2}" "${f:2}") ;;
+    -l*) flags+=("$f") ;;
+  esac
+done
+exec "${JANK:-jank}" "${flags[@]}" -L "$(pkg-config --variable=libdir Qt6Widgets)" \
+  -I src -I "$slip/vendor/SlugHorn" --module-path "src:$slip/src" run-main feedback.main -- "$@"
