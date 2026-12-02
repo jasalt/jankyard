@@ -1,0 +1,16 @@
+;; Built ahead of time at -O2, a fn that unboxes inside a let and then unboxes
+;; again with the same macro after the let doesn't compile: the generated C++
+;; reuses a local that only exists inside the let's block. The JIT runs it, and
+;; so does an AOT build at the default optimization level.
+(ns repro.main)
+
+(cpp/raw "inline int add(int const * const a, int const * const b) { return *a + *b; }")
+
+(defmacro ptr [b]
+  `(cpp/unbox (:* cpp/int) ~b))
+
+(defn sum [a b]
+  (cpp/add (let [p (ptr a)] p) (ptr b)))
+
+(defn -main [& _]
+  (println "sum:" (sum (cpp/box (cpp/new cpp/int 2)) (cpp/box (cpp/new cpp/int 3)))))
