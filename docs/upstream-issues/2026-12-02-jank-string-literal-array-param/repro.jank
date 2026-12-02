@@ -1,0 +1,17 @@
+;; A string literal passed where C++ takes a reference to a char array passes
+;; analysis, but the generated C++ passes a `const char *` and doesn't compile.
+(ns repro
+  (:include "cstring" "filesystem"))
+
+(cpp/raw "
+inline std::size_t by_pointer(char const * const s) { return std::strlen(s); }
+template <std::size_t N>
+inline std::size_t by_array(char const (&s)[N]) { return N - 1; }
+")
+
+(doseq [[label form] [["const char *" "(cpp/by_pointer \"abc\")"]
+                      ["const char (&)[N]" "(cpp/by_array \"abc\")"]
+                      ["std::filesystem::path" "(str (.string (cpp/std.filesystem.path. \"/tmp\")))"]]]
+  (println label "=>"
+           (try (eval (read-string form))
+                (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e)))))))

@@ -32,6 +32,7 @@ draft and a reproduction in the dated directories here (see the last section).
 - [#482](https://github.com/jank-lang/jank/issues/482) `cpp/cast` from `void*` to `char*`: fixed. Base-to-derived downcasts are drafted here.
 - [#1058](https://github.com/jank-lang/jank/issues/1058) `recur` assigned loop slots without temporaries: fixed.
 - [#277](https://github.com/jank-lang/jank/issues/277) A non-ASCII string literal fails to lex: fixed for UTF-8 locales. Under the C locale it fails the same way (drafted here, `utf8-locale`).
+- [#1023](https://github.com/jank-lang/jank/issues/1023) A literal's array type in generated C++ (an `if` returning two literals): fixed. Passing a literal to a `const char (&)[N]` parameter is drafted here.
 
 ## Not filed
 
@@ -58,6 +59,7 @@ jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 | [`2026-12-02-jank-nrepl-syntax-quote-splice`](2026-12-02-jank-nrepl-syntax-quote-splice/) | Over nREPL, a `defmacro` whose syntax-quote uses `~@` fails: "`clojure.core/concat*` is private" |
 | [`2026-12-02-jank-utf8-locale`](2026-12-02-jank-utf8-locale/) | Non-ASCII characters depend on the process locale: under `LANG=C`, `(char 233)` throws, `int` gives 0 and the reader rejects UTF-8 |
 | [`2026-12-02-jank-string-nth-bytes`](2026-12-02-jank-string-nth-bytes/) | `nth` on a string returns one byte of a multi-byte character, which `int` converts to 0 |
+| [`2026-12-02-jank-string-literal-array-param`](2026-12-02-jank-string-literal-array-param/) | A string literal passed to a `const char (&)[N]` parameter fails to compile: the generated C++ passes a `const char *` |
 
 Each was reproduced on 2026-12-02 with jank built from `main` at `15a4be9`
 (2026-11-27), clang and LLVM 23.1.0, Fedora 44 x86_64.
