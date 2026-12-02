@@ -1,77 +1,72 @@
 (ns plane-model)
 (cpp/raw "#include <state.hpp>")
 
-;; Numeric operators expand to native Jank C++ interop, not clojure.core Vars.
-(defmacro field [k] (list (symbol (str ".-" (name k))) 'cpp/plane.s))
-(defmacro set-field [k v] `(cpp/= (field ~k) ~v))
+;; Macros expand on the host into native C++ interop: no Vars or boxed math.
+(defmacro $ [k] `(~(symbol (str ".-" (name k))) cpp/plane.s))
+(defmacro put! [k v] `(cpp/= ($ ~k) ~v))
 (defmacro d [x] `(cpp/double ~x))
-(defmacro i [x] `(cpp/int ~x))
-(defmacro add [a b] `(cpp/+ ~a ~b))
-(defmacro mul [a b] `(cpp/* ~a ~b))
-(defmacro adjust [k delta lo hi]
-  `(set-field ~k (cpp/plane.clamp (add (field ~k) ~delta) (d ~lo) (d ~hi))))
-(defmacro defaults []
-  `(do ~@(for [[k v] [[:x 0.008] [:y 0.0] [:zoom 0.965] [:roll 0.025] [:yaw 0.012] [:pitch -0.008] [:pending 0.0] [:time 0.0]]]
-           `(set-field ~k (d ~v)))
-       (set-field :count (i 0)) (set-field :head (i 0)) (set-field :tail (i 48)) (set-field :paused cpp/false)))
-(defn reset-model [] (defaults) nil)
+(defmacro add [& xs] (reduce #(list 'cpp/+ %1 %2) xs))
+(defmacro mul [& xs] (reduce #(list 'cpp/* %1 %2) xs))
+(defmacro cell [slot n] `(cpp/aget (cpp/aget ($ :history) ~slot) (cpp/int ~n)))
+(defmacro cam [n] `(cpp/aget ($ :camera) (cpp/int ~n)))
+(defmacro on [action & body] `(when (cpp/== ($ :action) (cpp/int ~action)) ~@body))
+(defmacro nudge! [k input gain lo hi]
+  `(put! ~k (cpp/std.clamp (add ($ ~k) (mul ($ ~input) (d ~gain))) (d ~lo) (d ~hi))))
+(defmacro resize! [delta]
+  `(do (put! :tail (cpp/std.clamp (add ($ :tail) (cpp/int ~delta)) (cpp/int 8) (cpp/int 78)))
+       (put! :count (cpp/std.min ($ :count) ($ :tail)))))
+
 (defn control []
-  (cond
-    (cpp/== cpp/plane.action (i 1)) (set-field :paused (cpp/! (field :paused)))
-    (cpp/== cpp/plane.action (i 2)) (defaults)
-    (or (cpp/== cpp/plane.action (i 3)) (cpp/== cpp/plane.action (i 4)))
-    (do (set-field :tail (i (cpp/plane.clamp (add (field :tail) (if (cpp/== cpp/plane.action (i 3)) (i 10) (i -10))) (d 8) (d 78))))
-        (when (cpp/> (field :count) (field :tail)) (set-field :count (field :tail))))
-    (cpp/== cpp/plane.action (i 5)) (do (adjust :x (mul (d 0.12) cpp/plane.dx) -0.15 0.15)
-                                        (adjust :y (mul (d 0.12) cpp/plane.dy) -0.15 0.15))
-    (cpp/== cpp/plane.action (i 6)) (do (adjust :yaw (mul (d 0.3) cpp/plane.dx) -0.35 0.35)
-                                        (adjust :pitch (mul (d -0.3) cpp/plane.dy) -0.35 0.35))
-    (cpp/== cpp/plane.action (i 7)) (adjust :roll (mul (d 0.3) cpp/plane.dx) -0.3 0.3)
-    (cpp/== cpp/plane.action (i 8)) (adjust :zoom (mul (d 0.008) cpp/plane.dy) 0.8 1.08))
+  (on 1 (put! :paused (cpp/! ($ :paused))))
+  (on 2 (put! :x (d 0.008)) (put! :y (d 0)) (put! :zoom (d 0.965)) (put! :roll (d 0.025))
+        (put! :yaw (d 0.012)) (put! :pitch (d -0.008)) (put! :pending (d 0)) (put! :time (d 0))
+        (put! :count (cpp/int 0)) (put! :head (cpp/int 0)) (put! :tail (cpp/int 48))
+        (put! :paused cpp/false))
+  (on 3 (resize! 10))
+  (on 4 (resize! -10))
+  (on 5 (nudge! :x :dx 0.12 -0.15 0.15) (nudge! :y :dy 0.12 -0.15 0.15))
+  (on 6 (nudge! :yaw :dx 0.3 -0.35 0.35) (nudge! :pitch :dy -0.3 -0.35 0.35))
+  (on 7 (nudge! :roll :dx 0.3 -0.3 0.3))
+  (on 8 (nudge! :zoom :dy 0.008 0.8 1.08))
   nil)
 
-(defmacro set-camera []
-  `(let [cr# (cpp/cos (field :roll)) sr# (cpp/sin (field :roll))
-         cy# (cpp/cos (field :yaw)) sy# (cpp/sin (field :yaw))
-         cp# (cpp/cos (field :pitch)) sp# (cpp/sin (field :pitch))
-         g# (cpp// (cpp/- sy#) (d 2.5)) h# (cpp// (mul cy# sp#) (d 2.5))
-         z# (field :zoom) x# (field :x) y# (field :y)]
-     (cpp/= (cpp/plane.matrix (i 0)) (add (mul (mul z# cr#) cy#) (mul x# g#)))
-     (cpp/= (cpp/plane.matrix (i 1)) (add (mul z# (cpp/- (mul (mul cr# sy#) sp#) (mul sr# cp#))) (mul x# h#)))
-     (cpp/= (cpp/plane.matrix (i 2)) x#)
-     (cpp/= (cpp/plane.matrix (i 3)) (add (mul (mul z# sr#) cy#) (mul y# g#)))
-     (cpp/= (cpp/plane.matrix (i 4)) (add (mul z# (add (mul (mul sr# sy#) sp#) (mul cr# cp#))) (mul y# h#)))
-     (cpp/= (cpp/plane.matrix (i 5)) y#)
-     (cpp/= (cpp/plane.matrix (i 6)) g#) (cpp/= (cpp/plane.matrix (i 7)) h#)
-     (cpp/= (cpp/plane.matrix (i 8)) (d 1))))
-
-;; Generate three dot products per column; snapshot before overwriting that column.
-(defmacro transform [slot]
+;; Multiply one ring slot by the camera in place, one saved column at a time.
+(defmacro transform! [slot]
   `(do ~@(for [c (range 3)]
-           `(let [~'b0 (cpp/double (cpp/plane.cell ~slot (i ~c)))
-                  ~'b1 (cpp/double (cpp/plane.cell ~slot (i ~(+ c 3))))
-                  ~'b2 (cpp/double (cpp/plane.cell ~slot (i ~(+ c 6))))]
+           `(let [~'b0 (d (cell ~slot ~c)) ~'b1 (d (cell ~slot ~(+ c 3))) ~'b2 (d (cell ~slot ~(+ c 6)))]
               ~@(for [r [0 3 6]]
-                  `(cpp/= (cpp/plane.cell ~slot (i ~(+ r c)))
-                     (add (add (mul (cpp/plane.matrix (i ~r)) ~'b0)
-                               (mul (cpp/plane.matrix (i ~(inc r))) ~'b1))
-                          (mul (cpp/plane.matrix (i ~(+ r 2))) ~'b2))))))))
-(defmacro identity-at [slot]
-  `(do ~@(for [n (range 9)] `(cpp/= (cpp/plane.cell ~slot (i ~n)) (d ~(if (zero? (mod n 4)) 1 0))))))
+                  `(cpp/= (cell ~slot ~(+ r c))
+                          (add (mul (cam ~r) ~'b0) (mul (cam ~(+ r 1)) ~'b1) (mul (cam ~(+ r 2)) ~'b2))))))))
+
+(defmacro identity! [slot]
+  `(do ~@(for [n (range 9)] `(cpp/= (cell ~slot ~n) (d ~(if (zero? (mod n 4)) 1 0))))))
+
 (defn advance []
-  (let [tick (cpp// (d 1) (d 60))]
-    (when (cpp/! (field :paused))
-      (set-field :pending (add (field :pending) (cpp/plane.clamp cpp/plane.dt (d 0) (d 0.1))))
-      (set-camera)
+  (when (cpp/! ($ :paused))
+    (let [tick (cpp// (d 1) (d 60))
+          cr (cpp/cos ($ :roll)) sr (cpp/sin ($ :roll))
+          cy (cpp/cos ($ :yaw)) sy (cpp/sin ($ :yaw))
+          cp (cpp/cos ($ :pitch)) sp (cpp/sin ($ :pitch))
+          g (cpp// (cpp/- sy) (d 2.5)) h (cpp// (mul cy sp) (d 2.5))
+          z ($ :zoom) x ($ :x) y ($ :y)]
+      (cpp/= (cam 0) (add (mul z cr cy) (mul x g)))
+      (cpp/= (cam 1) (add (mul z (cpp/- (mul cr sy sp) (mul sr cp))) (mul x h)))
+      (cpp/= (cam 2) x)
+      (cpp/= (cam 3) (add (mul z sr cy) (mul y g)))
+      (cpp/= (cam 4) (add (mul z (add (mul sr sy sp) (mul cr cp))) (mul y h)))
+      (cpp/= (cam 5) y)
+      (cpp/= (cam 6) g) (cpp/= (cam 7) h) (cpp/= (cam 8) (d 1))
+      (put! :pending (add ($ :pending) (cpp/std.clamp ($ :dt) (d 0) (d 0.1))))
       (loop []
-        (when (cpp/>= (field :pending) tick)
-          (set-field :pending (cpp/- (field :pending) tick)) (set-field :time (add (field :time) tick))
-          (when (cpp/< (field :count) (field :tail)) (cpp/++ (field :count)))
-          (set-field :head (cpp/% (add (field :head) (i 77)) (i 78)))
-          (identity-at (field :head))
-          (loop [age (i 1)]
-            (when (cpp/< age (field :count))
-              (let [slot (cpp/% (add (field :head) age) (i 78))] (transform slot))
-              (recur (add age (i 1)))))
+        (when (cpp/>= ($ :pending) tick)
+          (put! :pending (cpp/- ($ :pending) tick))
+          (put! :time (add ($ :time) tick))
+          (put! :count (cpp/std.min (add ($ :count) (cpp/int 1)) ($ :tail)))
+          (put! :head (cpp/% (add ($ :head) (cpp/int 77)) (cpp/int 78)))
+          (identity! ($ :head))
+          (loop [age (cpp/int 1)]
+            (when (cpp/< age ($ :count))
+              (let [slot (cpp/% (add ($ :head) age) (cpp/int 78))] (transform! slot))
+              (recur (add age (cpp/int 1)))))
           (recur)))))
   nil)
