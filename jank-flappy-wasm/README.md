@@ -1,0 +1,76 @@
+# Jank's own flappy-bird example on wasm64, with the full runtime
+
+[`jank/example/gui/flappy-bird`](https://github.com/jank-lang/jank/blob/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank) runs in the browser **byte-for-byte unmodified**. It uses persistent maps and vectors, `update-in`, `reduce`/`reduced`, `volatile!`, destructuring, `def` at runtime and raygui. The build copies the file from `$JANK_SRC` and `cmp`s it at the end.
+
+[`index.html`](index.html) is self-contained (6.6 MB, 1.47 MB gzipped) and opens from `file://` in a browser with WebAssembly memory64 and WebGL. Click "New game"; Space flaps, P pauses, ENTER after a crash returns to the menu.
+
+This differs from [`../emscripten-flappybird`](../emscripten-flappybird/), which ports a *different* game (raylib-jlt) with static pointer-free state and no `clojure.core`. Here, the code running in the browser is the same code that runs on the desktop.
+
+## What is in the page
+
+| Part | Source | Notes |
+|---|---|---|
+| jank runtime, static flavour (no JIT) | the 126 sources in [`runtime-sources.txt`](runtime-sources.txt): jank's CMake common plus `*_static.cpp` lists | [`jank-wasm.patch`](jank-wasm.patch), 12 lines: `GC_THREADS` guards, no `clang/Interpreter/Value.h`, `process_path()` = `/`, no `pthread_tryjoin_np` |
+| `clojure.core` | jank's `core.jank`, AOT-compiled to C++ by [`gen-core.jank`](gen-core.jank) | jank's installed binary only embeds core as a native load function; this emits it as 3.7 MB of C++ the same way `compile-module` does |
+| folly (11 files), cpptrace | jank's submodule pins | cpptrace in "nothing" mode: exceptions print, but stack traces are empty |
+| the example + [`web.jank`](src/org/jank_lang/example/flappy_bird/web.jank) | AOT via `jank --output-target cpp compile-module` | normal namespace loading: `web` `:require`s the example through jank's module loader |
+| raylib 6.0, raygui 5.0 | the Clojars jars `org.jank-lang.commons/raylib-sys 2026.10-1` and `raygui-sys 2026.09-5` (desktop deps) | plus the existing [memory64 patch](../emscripten-flappybird/raylib-memory64.patch) |
+| BDWGC | the [patched wasm64 collector](../vector-feedback/web/wasm/collector/README.md), no threads | |
+
+[`main.cpp`](main.cpp) mirrors jank's generated AOT `main` (`aot/processor.cpp gen_entrypoint`). It calls `jank_init_static`, loads core, registers modules, then loads the driver namespace through the runtime.
+
+## The only behavioural difference: who owns the loop
+
+On the desktop, `-main` blocks in `(while (cpp/! (cpp/WindowShouldClose)) …)`. A browser tab can't block, so [`web.jank`](src/org/jank_lang/example/flappy_bird/web.jank) splits `-main` into `init!` (open the window, `start-game`) and `frame!` (one iteration of that loop body, calling the example's `step-frame` and `draw-frame!`). `main.cpp` calls `frame!` from `emscripten_set_main_loop`. `global-state` is updated with `alter-var-root` instead of a nested `def`; it is the same Var.
+
+Not exercised: `-main` itself and the `(comment (future …))` block. Threads, `eval`, the REPL and the JIT are unavailable: `context_static.cpp` throws for `eval`/`compile`, and the collector is built without threads.
+
+## Garbage collection: what is rooted, and why it is safe
+
+Two facts about BDWGC on Emscripten decide this:
+
+1. **Static data is not a root by default.** `gcconfig.h` defines `DATASTART == DATAEND` for Emscripten. All of jank's globals (`__rt_ctx`, each module's Var and constant slots) are therefore invisible to the collector. The first symptom was `__next_prime overflow` inside the `context` constructor, after its namespace map's buckets were collected. `main.cpp` registers `[__global_base, __heap_base)` with `GC_add_roots`, which is what the desktop collector discovers by itself. **Negative control:** without that line, a collection between core and module loading crashes the module load with `memory access out of bounds`.
+2. **Optimized wasm locals are not scannable** (see the [integration probe](../vector-feedback/web/wasm/integration/README.md)). The collector is therefore disabled while jank code runs, and runs only *between* frames. At that point no jank frame is live, so everything reachable hangs off static data or the GC heap. A collection runs whenever 16 MiB have been allocated since the last one.
+
+What was tried instead:
+
+- binaryen `--spill-pointers` aborts on memory64 (`getStackSpace: failed to find the stack pointer`, then `unhandled pointerType`).
+- An ASYNCIFY BDWGC build, which scans registers through `emscripten_scan_registers`, links but makes no progress for 20+ minutes on a 10-line probe.
+
+The between-frame policy is a real limitation. A long computation in a single frame can only grow the heap, and an embedding has to know its safe points. It is not the general solution desktop jank has.
+
+## Measured (Chromium 153, headless SwiftShader, this machine)
+
+| | value |
+|---|---|
+| start → menu (Wasm compile, jank init, core + modules load, window) | 0.64–0.91 s |
+| frame rate while the autopilot plays | 59.7–60.3 fps (rAF-capped) |
+| heap / collections over one test (~10 s) | 52.6 MB heap; ~217 MiB allocated in total; 10 collections, 15–19 ms average, ≤ 25 ms worst |
+| stress mode `GC_THRESHOLD=0` (collect after *every* frame) | passes; ~550 collections; 53.6–54.3 fps |
+| clean build / incremental relink | 3 min 40 s on 8 threads / ~40 s |
+
+Each collection is a full mark of a ~26 MB live heap, mostly `clojure.core`'s Vars, fns and metadata. That costs about one dropped frame per collection. The game allocates on the order of 17 MiB/s, since every frame rebuilds a 100-column vector of maps. With a 16 MiB threshold, that is roughly one 15–25 ms frame per second. The averaged rate still reads 60 fps because rAF frames absorb it. A larger threshold trades memory for fewer pauses. The collector is not incremental here.
+
+Not measured: the native binary's frame time under the same load, real GPUs, or browsers other than Chromium.
+
+## Build and test
+
+Requires the same host jank (`15a4be957` checkout + install), Emscripten 6.0.9 and patched BDWGC as [`../emscripten-flappybird`](../emscripten-flappybird/README.md#build-and-test), plus curl, git and unzip:
+
+```sh
+export JANK=/path/to/bin/jank INC=/path/to/lib/jank/0.1/include
+export JANK_SRC=/path/to/jank-checkout GC_SRC=/path/to/patched-bdwgc
+export GC_LIB=/path/to/wasm64-build/libgc.a EM_CACHE=/path/to/writable/emcache
+./build                         # first run fetches the pins and compiles ~170 objects
+node test.mjs /path/to/chromium
+GC_THRESHOLD=0 ./build && node test.mjs /path/to/chromium   # stress: collect every frame
+```
+
+[`test.mjs`](test.mjs) opens `index.html` over `file://` and drives it only with real CDP mouse and key events:
+
+1. Click raygui's "New game" button.
+2. Hold Space to reach score 300 (an autopilot decides *when*).
+3. P pauses (asserts the bird is frozen), then P resumes.
+4. Let the bird crash, then ENTER returns to the menu.
+
+`jank_test_state` in `main.cpp` reads `global-state` through `clojure.core/get-in`; it never writes game state. Screenshots go to `target/web-*.png`. They match the native build of the same example under Xvfb, apart from font antialiasing.

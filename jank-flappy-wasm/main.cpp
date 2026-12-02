@@ -69,14 +69,16 @@ namespace
   }
 }
 
-/* Test-only, read-only view of global-state via clojure.core/get-in: bird y,
- * score and the y of the gap center of the next column ahead of the bird. */
+/* Test-only, read-only view of global-state via clojure.core: 0 bird y, 1 score,
+ * 2 gap centre y of the next column ahead of the bird, 3 mode as an index into
+ * [:main-menu :playing :paused :game-over]. */
 extern "C" jank_object_ref jank_call2(jank_object_ref, jank_object_ref, jank_object_ref);
 extern "C" jank_object_ref jank_call1(jank_object_ref, jank_object_ref);
 extern "C" jank_object_ref jank_integer_create(long long);
 extern "C" jank_object_ref jank_keyword_intern(jank_object_ref, jank_object_ref);
 extern "C" jank_object_ref jank_string_create(char const *);
 extern "C" long long jank_to_integer(jank_object_ref);
+extern "C" char jank_equal(jank_object_ref, jank_object_ref);
 
 extern "C" EMSCRIPTEN_KEEPALIVE double jank_test_state(int what)
 {
@@ -91,6 +93,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE double jank_test_state(int what)
   {
     return get_in(state, vec2(kw("bird"), kw("y")));
   }
+  if(what == 3)
+  {
+    auto const mode{ jank_call2(core("get"), state, kw("mode")) };
+    char const *modes[]{ "main-menu", "playing", "paused", "game-over" };
+    for(int i{}; i < 4; ++i)
+    {
+      if(jank_equal(mode, kw(modes[i])))
+      {
+        return i;
+      }
+    }
+    return -1;
+  }
   if(what == 1)
   {
     return get_in(state, jank_call1(core("vector"), kw("score")));
@@ -100,12 +115,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE double jank_test_state(int what)
   {
     auto const col{ jank_call2(core("nth"), cols, jank_integer_create(i)) };
     auto const x{ get_in(col, vec2(kw("bottom"), kw("x"))) };
-    if(x + 80 + 20 > 80)
+    if(x + 80 > 80 - 20) /* tube-width, bird x, bird-size */
     {
-      return get_in(col, vec2(kw("bottom"), kw("y"))) + 300;
+      return get_in(col, vec2(kw("bottom"), kw("y"))) + 300; /* gap is y+255 .. y+345 */
     }
   }
   return 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE GC_word jank_gc_allocated()
+{
+  return GC_get_total_bytes();
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE char const *jank_gc_stats()

@@ -1,22 +1,30 @@
 #!/usr/bin/env bash
-# Jank's own example/gui/flappy-bird, unmodified, on wasm64: full static jank
-# runtime + AOT clojure.core + raylib/raygui (jank commons jars) -> index.html.
+# Jank's own example/gui/flappy-bird, unmodified, on wasm64: the static jank runtime,
+# AOT clojure.core, raylib + raygui from the jank commons jars -> one offline index.html.
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${JANK:=jank}" "${JANK_SRC:?jank checkout}" "${INC:?jank include dir}" "${GC_SRC:?patched BDWGC}" "${GC_LIB:?wasm64 libgc.a}"
-here=$PWD t=$PWD/target rt=$PWD/target/runtime
-mkdir -p "$t"/{obj,tp,rl}
+t=$PWD/target
+rt=$t/runtime
+o=$t/obj
+mkdir -p "$o" "$t/tp" "$t/rl"
 example=$JANK_SRC/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank
 
-# 1. Runtime sources: upstream compiler+runtime plus the small wasm patch.
+# Upstream compiler+runtime sources plus the small wasm patch (threads off, no clang headers).
 if [[ ! -d $rt ]]; then
-  mkdir -p "$rt" && cp -r "$JANK_SRC/compiler+runtime"/{src,include} "$rt"
-  git apply --directory=target/runtime jank-wasm.patch
+  mkdir -p "$rt"
+  cp -r "$JANK_SRC/compiler+runtime"/{src,include} "$rt"
+  git -C "$rt" init -q
+  git -C "$rt" apply "$PWD/jank-wasm.patch"
 fi
 
-# 2. Third-party sources at jank's submodule pins (shallow).
-tp() { [[ -d $t/tp/$1 ]] || { git init -q "$t/tp/$1" && git -C "$t/tp/$1" fetch -q --depth 1 "$2" "$3" &&
-  git -C "$t/tp/$1" checkout -q FETCH_HEAD; }; }
+# Third-party sources at jank's submodule pins.
+tp() {
+  [[ -d $t/tp/$1 ]] && return
+  git init -q "$t/tp/$1"
+  git -C "$t/tp/$1" fetch -q --depth 1 "$2" "$3"
+  git -C "$t/tp/$1" checkout -q FETCH_HEAD
+}
 tp folly https://github.com/jank-lang/folly.git e54ca53d2d57dc8dd205873f93b5a2715b0fee5e
 tp cpptrace https://github.com/jank-lang/cpptrace 33a8348af776eb91c091390c0eb8a099cd1525b7
 tp zip https://github.com/jank-lang/zip.git 52d1c1d00831c4f10ef8a6bb12ae6bb3e57743b9
@@ -24,20 +32,21 @@ tp isocline https://github.com/daanx/isocline.git 8d6dc1ef95b1b46711e66eb23d39d4
 tp stduuid https://github.com/jank-lang/stduuid.git 3afe7193facd5d674de709fccc44d5055e144d7a
 tp json https://github.com/jank-lang/json 02dfbea39d94b8d19ddcd0eabfdc943a65bf3368
 
-# 3. raylib 6.0 + raygui 5.0 from the same Clojars jars the desktop example uses.
-jar() { [[ -d $t/rl/$1 ]] || { curl -fsSL "https://repo.clojars.org/org/jank-lang/commons/$1/$2/$1-$2.jar" -o "$t/rl/$1.jar" &&
-  echo "$3  $t/rl/$1.jar" | sha256sum -c --quiet && unzip -oq "$t/rl/$1.jar" -d "$t/rl/$1"; }; }
+# raylib 6.0 and raygui 5.0 from the same Clojars jars the desktop example depends on.
+jar() {
+  [[ -d $t/rl/$1 ]] && return
+  curl -fsSL "https://repo.clojars.org/org/jank-lang/commons/$1/$2/$1-$2.jar" -o "$t/rl/$1.jar"
+  echo "$3  $t/rl/$1.jar" | sha256sum -c --quiet
+  unzip -oq "$t/rl/$1.jar" -d "$t/rl/$1"
+  [[ $1 != raylib-sys ]] || { git -C "$t/rl/$1/lib/raylib" init -q &&
+    git -C "$t/rl/$1/lib/raylib" apply "$PWD/../emscripten-flappybird/raylib-memory64.patch"; }
+}
 jar raylib-sys 2026.10-1 c6363cf18a14391ad0cec95f45db08c542473a5924eabae1533a9782d2e1a1f0
 jar raygui-sys 2026.09-5 7b0afddaef0fb1a6e3150d69a1450852af937ea559073650d0e5630128f765a1
-rl=$t/rl/raylib-sys/lib/raylib/src rg=$t/rl/raygui-sys/lib/raygui/src
-grep -q 'Number(out)' "$rl/platforms/rcore_web.c" || git apply --directory=target/rl/raylib-sys/lib/raylib ../emscripten-flappybird/raylib-memory64.patch
-for m in rcore rshapes rtext rtextures; do
-  [[ -f $t/obj/rl_$m.o ]] || emcc -m64 -O2 -c "$rl/$m.c" -o "$t/obj/rl_$m.o" -I"$rl" \
-    -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 -DSUPPORT_MODULE_RMODELS=0 -DSUPPORT_MODULE_RAUDIO=0
-done
-[[ -f $t/obj/raygui.o ]] || emcc -m64 -O2 -c "$t/rl/raygui-sys/raygui_impl.c" -o "$t/obj/raygui.o" -I"$rl" -I"$rg"
+rl=$t/rl/raylib-sys/lib/raylib/src
+rg=$t/rl/raygui-sys/lib/raygui/src
 
-# 4. Compile flags mirror jank's CMake build for the static (no JIT) runtime.
+# Flags mirror jank's CMake build of the static (no JIT) runtime; the prelude stands in for its PCH.
 base=(-m64 -O2 -DNDEBUG -std=gnu++20 -fexceptions -frtti -w
   -DJANK_VERSION='"wasm"' -DJANK_CMAKE_BUILD_TYPE='"Release"' -DJANK_RESOURCE_DIR='"/"'
   -DJANK_CLANG_PATH='""' -DJANK_CLANG_MAJOR_VERSION='"0"' -DJANK_CLANG_RESOURCE_DIR='""'
@@ -46,50 +55,71 @@ base=(-m64 -O2 -DNDEBUG -std=gnu++20 -fexceptions -frtti -w
   -I"$rt/include/cpp" -I"$GC_SRC/include" -isystem "$INC" -isystem "$t/tp/folly" -isystem "$t/tp/zip/src"
   -isystem "$t/tp/cpptrace/include" -isystem "$t/tp/stduuid/include" -isystem "$t/tp/json/include"
   -isystem "$t/tp/isocline/include")
-jflags=(-include jank/prelude.hpp "${base[@]}")  # stands in for jank's PCH
-export -f; compile() { local o=$1; shift; [[ -f $o ]] || em++ "$@" -o "$o"; }
-
-# Runtime source lists: jank's CMakeLists jank_lib_common_sources + jank_lib_static_sources.
-srcs=$(sed -n '/^set(\s*jank_lib_common_sources/,/^)/p;/^set(\s*jank_lib_static_sources/,/^)/p' \
-  "$JANK_SRC/compiler+runtime/CMakeLists.txt" | grep -o 'src/cpp/[^ )]*\.cpp')
-for s in $srcs; do echo "$s"; done | xargs -P "$(nproc)" -I{} bash -c \
-  "$(declare -p jflags); [[ -f '$t/obj/'\$(echo {} | tr / _).o ]] || em++ \"\${jflags[@]}\" -c '$rt/'{} -o '$t/obj/'\$(echo {} | tr / _).o"
-for s in ScopeGuard SharedMutex concurrency/CacheLocality synchronization/ParkingLot synchronization/SanitizeThread \
-  lang/SafeAssert lang/ToAscii system/ThreadId system/AtFork detail/Futex memory/folly_stubs; do
-  compile "$t/obj/folly_${s//\//_}.o" "${base[@]}" -c "$t/tp/folly/folly/$s.cpp"
-done
+jf=(-include jank/prelude.hpp "${base[@]}")
 c=$t/tp/cpptrace/src
-for s in cpptrace ctrace exceptions formatting from_current logging options utils prune_symbol demangle/demangle_with_cxxabi \
-  symbols/symbols_core symbols/symbols_with_nothing unwind/unwind_with_nothing platform/memory_mapping snippets/snippet \
-  jit/jit_objects binary/module_base binary/object binary/safe_dl $(cd "$c" && ls utils/*.cpp utils/io/*.cpp | sed 's/\.cpp$//'); do
-  compile "$t/obj/ct_${s//\//_}.o" "${base[@]}" -D__linux -DCPPTRACE_STATIC_DEFINE -DCPPTRACE_UNWIND_WITH_NOTHING \
-    -DCPPTRACE_GET_SYMBOLS_WITH_NOTHING -DCPPTRACE_DEMANGLE_WITH_CXXABI -I"$c" -c "$c/$s.cpp"
+ct=(-D__linux -DCPPTRACE_STATIC_DEFINE -DCPPTRACE_UNWIND_WITH_NOTHING -DCPPTRACE_GET_SYMBOLS_WITH_NOTHING
+  -DCPPTRACE_DEMANGLE_WITH_CXXABI -I"$c")
+rlf=(-DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 -DSUPPORT_MODULE_RMODELS=0 -DSUPPORT_MODULE_RAUDIO=0 -I"$rl")
+
+# Cached compile jobs: "object<TAB>flags-array-name<TAB>source", run in parallel.
+jobs=$t/jobs.tsv
+: >"$jobs"
+job() { [[ -f $o/$1.o ]] || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$jobs"; }
+while read -r s; do job "rt_$(tr / _ <<<"${s%.cpp}")" jf "$rt/$s"; done <runtime-sources.txt
+for s in ScopeGuard SharedMutex concurrency/CacheLocality synchronization/ParkingLot \
+  synchronization/SanitizeThread lang/SafeAssert lang/ToAscii system/ThreadId system/AtFork \
+  detail/Futex memory/folly_stubs; do
+  job "folly_${s//\//_}" base "$t/tp/folly/folly/$s.cpp"
 done
-compile "$t/obj/gc_badalc.o" "${base[@]}" -c "$GC_SRC/gc_badalc.cc"
+for s in cpptrace ctrace exceptions formatting from_current logging options utils prune_symbol \
+  demangle/demangle_with_cxxabi symbols/symbols_core symbols/symbols_with_nothing \
+  unwind/unwind_with_nothing platform/memory_mapping snippets/snippet jit/jit_objects \
+  binary/module_base binary/object binary/safe_dl $(cd "$c" && ls utils/*.cpp utils/io/*.cpp); do
+  s=${s%.cpp}
+  job "ct_${s//\//_}" "base ct" "$c/$s.cpp"
+done
+job gc_badalc base "$GC_SRC/gc_badalc.cc"
+for m in rcore rshapes rtext rtextures; do job "rl_$m" rlf "$rl/$m.c"; done
+job raygui "rlf rg" "$t/rl/raygui-sys/raygui_impl.c"
+rg=(-I"$rg")
 
-# 5. AOT clojure.core to C++ (jank only embeds it as a native load function).
-core_jank=$(dirname "$INC")/src/jank/clojure/core.jank
+# AOT clojure.core to C++: jank ships it only as a compiled-in load function.
+core=$(dirname "$INC")/src/jank/clojure/core.jank
 if [[ ! -f $t/core.cpp ]]; then
-  sed "s|@CORE@|$core_jank|" gen-core.jank >"$t/gen-core.jank"
+  sed "s|@CORE@|$core|" gen-core.jank >"$t/gen-core.jank"
   (cd "$t" && "$JANK" --target-dir "$t/coregen" run gen-core.jank)
-  mv "$t/core.cpp" "$t/core.cpp.tmp" 2>/dev/null || true
-  cp "$(find "$t/coregen" -path '*clojure/core.cpp' | head -1)" "$t/core.cpp"
+  cp "$(find "$t/coregen" -path '*/clojure/core.cpp')" "$t/core.cpp"
 fi
-compile "$t/obj/clojure_core.o" "${jflags[@]}" -c "$t/core.cpp"
+job clojure_core jf "$t/core.cpp"
 
-# 6. The example (byte-identical copy) and the browser driver namespace, AOT to C++.
-mkdir -p "$t/src/org/jank_lang/example" && cp "$example" "$t/src/org/jank_lang/example/"
+run_job() {
+  local flags=() n
+  for n in $2; do local -n a=$n; flags+=("${a[@]}"); done
+  if [[ $3 == *.c ]]; then emcc -m64 -O2 "${flags[@]}" -c "$3" -o "$o/$1.o"
+  else em++ "${flags[@]}" -c "$3" -o "$o/$1.o"; fi
+}
+export -f run_job
+export o
+export base_s="$(declare -p base jf ct rlf rg)"
+echo "compiling $(wc -l <"$jobs") objects"
+tr '\t' '\n' <"$jobs" | xargs -r -d '\n' -n 3 -P "$(nproc)" bash -c 'eval "$base_s"; run_job "$@"' _
+
+# The example (byte-identical copy) and the browser driver namespace.
+mkdir -p "$t/src/org/jank_lang/example"
+cp "$example" "$t/src/org/jank_lang/example/"
 cp -r src/. "$t/src/"
 for ns in org.jank-lang.example.flappy-bird org.jank-lang.example.flappy-bird.web; do
-  "$JANK" -I "$rl" -I "$rg" --target-dir "$t/emit" --module-path "$t/src" --output-target cpp compile-module "$ns"
+  "$JANK" -I "$rl" "${rg[@]}" --target-dir "$t/emit" --module-path "$t/src" --output-target cpp compile-module "$ns"
 done
 e=$(dirname "$(find "$t/emit" -name flappy_bird.cpp)")
-em++ "${jflags[@]}" -I"$rl" -I"$rg" -c "$e/flappy_bird.cpp" -o "$t/obj/app_flappy_bird.o"
-em++ "${jflags[@]}" -I"$rl" -c "$e/flappy_bird/web.cpp" -o "$t/obj/app_web.o"
-em++ "${jflags[@]}" -c main.cpp -o "$t/obj/app_main.o"
+em++ "${jf[@]}" -I"$rl" "${rg[@]}" -c "$e/flappy_bird.cpp" -o "$t/app_flappy_bird.o"
+em++ "${jf[@]}" -I"$rl" -c "$e/flappy_bird/web.cpp" -o "$t/app_web.o"
+# GC_THRESHOLD=0 collects after every frame (stress check of the between-frame root set).
+em++ "${jf[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -c main.cpp -o "$t/app_main.o"
 
-em++ -m64 -O2 "$t"/obj/*.o "$GC_LIB" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH \
-  -sSTACK_SIZE=4MB -sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0 -sERROR_ON_UNDEFINED_SYMBOLS=1 \
-  -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_test_state -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
+em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
+  -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB -sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0 \
+  -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_test_state -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
   --shell-file shell.html -o index.html
-cmp -s "$example" "$t/src/org/jank_lang/example/flappy_bird.jank" && echo "built index.html from the unmodified example"
+cmp "$example" "$t/src/org/jank_lang/example/flappy_bird.jank"
+echo "index.html: unmodified $example"
