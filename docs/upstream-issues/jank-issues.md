@@ -85,6 +85,7 @@ New issues (no existing issue matches):
 | [`2026-12-02-jank-struct-hidden-by-function`](2026-12-02-jank-struct-hidden-by-function/) | A C struct named like a function (`struct stat`, `struct sigaction`) can't be used from jank | not yet |
 | [`2026-12-02-jank-aot-unbox-after-let`](2026-12-02-jank-aot-unbox-after-let/) | An `-O2` AOT build fails to compile a fn that unboxes inside a `let` and again after it: "use of undeclared identifier" | not yet |
 | [`2026-12-02-jank-member-template-default-args`](2026-12-02-jank-member-template-default-args/) | A member function template called with explicit template arguments ignores its default arguments | not yet |
+| [`2026-12-02-jank-vector-of-native-locals`](2026-12-02-jank-vector-of-native-locals/) | Native locals bound with `(cpp/cast cpp/int 0)` and written through a pointer keep their initial value in a vector literal | not yet |
 
 A comment on an existing issue, with its reproduction:
 

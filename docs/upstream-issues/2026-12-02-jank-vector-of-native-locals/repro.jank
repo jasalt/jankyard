@@ -1,0 +1,28 @@
+;; Locals bound with (cpp/cast cpp/int 0), written through pointers, then put
+;; in a vector: the vector holds 0s. Returned alone, a local has the written
+;; value, and locals bound with (cpp/int 0) work in the vector too.
+(ns repro)
+
+(cpp/raw "inline void set2(int * const a, int * const b) { *a = 5; *b = 7; }")
+
+(defn cast-locals-in-a-vector []
+  (let [a (cpp/cast cpp/int 0)
+        b (cpp/cast cpp/int 0)]
+    (cpp/set2 (cpp/& a) (cpp/& b))
+    [a b]))
+
+(defn cast-local-alone []
+  (let [a (cpp/cast cpp/int 0)
+        b (cpp/cast cpp/int 0)]
+    (cpp/set2 (cpp/& a) (cpp/& b))
+    a))
+
+(defn constructed-locals-in-a-vector []
+  (let [a (cpp/int 0)
+        b (cpp/int 0)]
+    (cpp/set2 (cpp/& a) (cpp/& b))
+    [a b]))
+
+(println "(cpp/cast cpp/int 0) locals in a vector:" (cast-locals-in-a-vector))
+(println "(cpp/cast cpp/int 0) local alone:" (cast-local-alone))
+(println "(cpp/int 0) locals in a vector:" (constructed-locals-in-a-vector))
