@@ -1,0 +1,73 @@
+(ns flappy-bird
+  "Port of raylib-jlt's Flappy Bird. SPACE or click to flap; fly through the gaps.")
+(cpp/raw "#include <game.hpp>")
+
+;; Tuning is read while macros expand. Browser code has no Vars or boxed math.
+(def tuning {:width 800 :height 450 :bird-x 150 :bird-r 14 :gravity 0.4 :flap -7.0
+             :pipe-w 70 :gap-h 140 :scroll 3.0 :spacing 300})
+(defmacro c [k] (get tuning k))
+(defmacro $ [k] `(~(symbol (str ".-" (name k))) cpp/game.g))
+(defmacro pipe [k i] `(cpp/aget ($ ~k) ~i))
+(defmacro put! [place v] `(do (cpp/= ~place ~v) nil))
+(defmacro each-pipe [i & body]
+  `(do ~@(for [n (range 3)] `(let [~i (cpp/int ~n)] ~@body)) nil))
+(defmacro rand-gap []
+  `(cpp/GetRandomValue 80 ~(- (c :height) 80 (c :gap-h))))
+
+(defmacro new-game! []
+  `(do (put! ($ :y) 225.0) (put! ($ :vy) 0.0) (put! ($ :score) 0) (put! ($ :over) cpp/false)
+       (each-pipe i#
+         (put! (pipe :x i#) (cpp/+ 500 (cpp/* i# ~(c :spacing))))
+         (put! (pipe :gap i#) (rand-gap))
+         (put! (pipe :scored i#) cpp/false))))
+
+(defmacro hits-pipe? [ny i]
+  `(let [x# (cpp/- (pipe :x ~i) ~(c :scroll)) gap# (pipe :gap ~i)]
+     (and (cpp/< ~(- (c :bird-x) (c :bird-r)) (cpp/+ x# ~(c :pipe-w)))
+          (cpp/> ~(+ (c :bird-x) (c :bird-r)) x#)
+          (or (cpp/< (cpp/- ~ny ~(c :bird-r)) gap#)
+              (cpp/> (cpp/+ ~ny ~(c :bird-r)) (cpp/+ gap# ~(c :gap-h)))))))
+
+;; Collision uses the moved pipes; a crash leaves the pipes where they were.
+(defmacro step! [flap?]
+  `(let [vy# (if ~flap? (cpp/double ~(c :flap)) (cpp/+ ($ :vy) ~(c :gravity)))
+         ny# (cpp/+ ($ :y) vy#)]
+     (put! ($ :y) ny#)
+     (put! ($ :vy) vy#)
+     (if (or (cpp/< (cpp/- ny# ~(c :bird-r)) 0) (cpp/> (cpp/+ ny# ~(c :bird-r)) ~(c :height))
+             (hits-pipe? ny# 0) (hits-pipe? ny# 1) (hits-pipe? ny# 2))
+       (put! ($ :over) cpp/true)
+       (each-pipe i#
+         (put! (pipe :x i#) (cpp/- (pipe :x i#) ~(c :scroll)))
+         (when (cpp/< (pipe :x i#) ~(- (c :pipe-w)))
+           (put! (pipe :x i#) (cpp/+ (pipe :x i#) ~(* 3 (c :spacing))))
+           (put! (pipe :gap i#) (rand-gap))
+           (put! (pipe :scored i#) cpp/false))
+         (when (and (cpp/! (pipe :scored i#)) (cpp/< (cpp/+ (pipe :x i#) ~(c :pipe-w)) ~(c :bird-x)))
+           (put! (pipe :scored i#) cpp/true)
+           (put! ($ :score) (cpp/+ ($ :score) 1)))))))
+
+(defmacro draw! []
+  `(do (cpp/BeginDrawing)
+       (cpp/ClearBackground cpp/SKYBLUE)
+       (each-pipe i#
+         (let [x# (cpp/int (pipe :x i#)) gap# (pipe :gap i#) bottom# (cpp/+ gap# ~(c :gap-h))]
+           (cpp/DrawRectangle x# 0 ~(c :pipe-w) gap# cpp/DARKGREEN)
+           (cpp/DrawRectangle x# bottom# ~(c :pipe-w) (cpp/- ~(c :height) bottom#) cpp/DARKGREEN)))
+       (cpp/DrawCircle ~(c :bird-x) (cpp/int ($ :y)) ~(c :bird-r) cpp/GOLD)
+       (cpp/DrawText (cpp/TextFormat "score %d" ($ :score)) 8 8 20 cpp/DARKBLUE)
+       (when ($ :over) (cpp/DrawText "GAME OVER - SPACE / CLICK" 220 200 28 cpp/MAROON) nil)
+       (cpp/EndDrawing)))
+
+(defn init []
+  (cpp/InitWindow (c :width) (c :height) "raylib [games] example - flappy bird")
+  (new-game!)
+  nil)
+
+(defn frame []
+  (let [flap? (or (cpp/IsKeyPressed cpp/KEY_SPACE) (cpp/IsMouseButtonPressed cpp/MOUSE_BUTTON_LEFT))]
+    (if ($ :over)
+      (when flap? (new-game!))
+      (step! flap?))
+    (draw!))
+  nil)

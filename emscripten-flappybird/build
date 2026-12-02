@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Build a single offline index.html: Jank AOT game + Raylib + patched BDWGC on wasm64.
+set -euo pipefail
+cd "$(dirname "$0")"
+: "${JANK:=jank}" "${JANK_SRC:?Jank checkout}" "${INC:?Jank headers}" "${GC_SRC:?patched BDWGC}" "${GC_LIB:?wasm64 libgc.a}"
+rev=9f3cadf1e618f125bd9b282c7759f8cb26ce17fc  # same Raylib pin as jolt-wasm-raylib
+sum=3d0326bf44213c9e423ef0cac09a4f792141b37be726508c57142784b7bf3c45
+out=$PWD/target raylib=$PWD/target/raylib-$rev/src gen=$(mktemp -d)
+trap 'rm -rf "$gen"' EXIT
+mkdir -p "$out/raylib"
+
+if [[ ! -d $raylib ]]; then
+  curl -fsSL "https://github.com/raysan5/raylib/archive/$rev.tar.gz" -o "$gen/raylib.tgz"
+  echo "$sum  $gen/raylib.tgz" | sha256sum -c --quiet
+  tar xzf "$gen/raylib.tgz" -C "$out"
+  git apply --directory="target/raylib-$rev" raylib-memory64.patch
+fi
+for m in rcore rshapes rtext rtextures; do
+  [[ -f $out/raylib/$m.o ]] || emcc -m64 -Os -c "$raylib/$m.c" -o "$out/raylib/$m.o" \
+    -DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 -DSUPPORT_MODULE_RMODELS=0 -DSUPPORT_MODULE_RAUDIO=0 -I"$raylib"
+done
+
+"$JANK" -I "$PWD" -I "$raylib" --target-dir "$gen" --module-path . --output-target cpp compile-module flappy-bird
+cpp=$(find "$gen" -name flappy_bird.cpp)
+
+# Bind generated arity names; reject Vars and heap literals the direct calls do not initialize.
+python3 - "$cpp" >"$gen/bindings.hpp" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+nils = set()
+print('#include <jank/prelude.hpp>\n#include <game.hpp>')
+for macro, name in [('INIT', 'init'), ('FRAME', 'frame')]:
+    fn, = re.findall(rf'object_ref (flappy_bird\${name}_\d+_0)\(', src)
+    body = src.split(f'{fn}(', 1)[1].split('\nextern "C"', 1)[0]
+    assert '->deref()' not in body, f'{fn} uses a Var'
+    for c in set(re.findall(r'\bconst_\d+\b', body)):
+        if f'nil_ref {c}{{' in src: nils.add(c)
+        else: assert f'auto constexpr {c}{{' in src, f'{fn} uses heap literal {c}'
+    print(f'extern "C" jank::runtime::object_ref {fn}(jank::runtime::object_ref);\n#define {macro} {fn}')
+print('namespace flappy_bird {', *(f'extern jank::runtime::obj::nil_ref {c};' for c in nils), '}')
+print('inline void jank_init_literals() {', *(f'flappy_bird::{c} = jank::runtime::jank_nil;' for c in nils), '}')
+PY
+
+rt="$JANK_SRC/compiler+runtime/src/cpp/jank"
+em++ -m64 -O2 -flto -DNDEBUG -std=c++20 -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination \
+  -DIMMER_HAS_LIBGC=1 -DIMMER_TAGGED_NODE=0 -I"$INC" -I"$PWD" -I"$raylib" -I"$gen" -Wno-return-type-c-linkage \
+  "$cpp" main.cpp "$rt"/{codegen/api,runtime/object,runtime/obj/{number,nil}}.cpp "$GC_SRC/gc_badalc.cc" \
+  "$out"/raylib/*.o "$GC_LIB" -sUSE_GLFW=3 -sENVIRONMENT=web -sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0 \
+  --shell-file shell.html -o index.html

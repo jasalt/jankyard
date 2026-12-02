@@ -1,0 +1,9 @@
+memory64 passes EM_JS pointers as BigInt; stringToUTF8 needs a Number address.
+--- a/src/platforms/rcore_web.c
++++ b/src/platforms/rcore_web.c
+@@ -149,4 +149,4 @@
+ EM_JS(void, SetCanvasIdJs, (char *out, int outSize), {
+     var canvasId = "#" + Module.canvas.id;
+-    stringToUTF8(canvasId, out, outSize);
++    stringToUTF8(canvasId, Number(out), outSize);
+ });
