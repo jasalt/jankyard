@@ -209,13 +209,6 @@ namespace glimmer_qt
     return w;
   }
 
-  /* The box holding a container's children; a scroll area's is inside it. */
-  inline QBoxLayout *layout(QWidget * const w)
-  {
-    if(auto * const s = qobject_cast<QScrollArea *>(w)) return layout(s->widget());
-    return qobject_cast<QBoxLayout *>(w->layout());
-  }
-
   /* A scroll area around a vertical box whose children sit at the top. */
   inline QWidget *scroll()
   {
@@ -223,7 +216,7 @@ namespace glimmer_qt
     s->setWidgetResizable(true);
     s->setFrameShape(QFrame::NoFrame);
     auto * const inner{ box(true) };
-    layout(inner)->setAlignment(Qt::AlignTop);
+    inner->layout()->setAlignment(Qt::AlignTop);
     s->setWidget(inner);
     return s;
   }
@@ -252,13 +245,6 @@ namespace glimmer_qt
   {
     delete w;
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-  }
-
-  /* The layout of any container that has one, a scroll area's inside it. */
-  inline QLayout *any_layout(QWidget * const w)
-  {
-    if(auto * const s = qobject_cast<QScrollArea *>(w)) return any_layout(s->widget());
-    return w->layout();
   }
 
   /* Containers that aren't a box. glimmer-qt.widget gives each the same four

@@ -57,7 +57,6 @@ src/glimmer_qt/reflect.jank     tag specs read from Qt's meta-objects
 src/glimmer_qt/reflect.hpp      its C++ half: classes by name, properties, signals
 src/glimmer_qt/bridge.hpp       the rest of the C++ (included by the jank namespaces)
 src/glimmer_qt/automation.jank  find by :id, click, type, read text, screenshot: for tests
-src/glimmer_qt/automation.hpp   its C++ half
 examples/glimmer_qt/            counter and hello (from upstream), todo
 test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 ```

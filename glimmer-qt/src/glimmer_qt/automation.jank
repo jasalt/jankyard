@@ -2,8 +2,12 @@
   "Drive a running glimmer-qt app as a user would, for smoke tests: widgets are
   found by their :id prop, and clicks and typing go through Qt's own signals.
   Call these on the GUI thread, e.g. from :on-ready or glimmer-qt.core/later!."
-  (:require [glimmer-qt.core :as qt])
-  (:include "glimmer_qt/automation.hpp" "glimmer_qt/reflect.hpp" "QFont" "QPalette"))
+  (:require [glimmer-qt.core :as qt]
+            [glimmer-qt.widget :as widget])
+  (:include "glimmer_qt/bridge.hpp" "glimmer_qt/reflect.hpp"
+            "QAbstractButton" "QBoxLayout" "QComboBox" "QFont" "QFormLayout" "QGridLayout"
+            "QLabel" "QLineEdit" "QMetaProperty" "QPalette" "QPixmap" "QProgressBar" "QSlider"
+            "QSplitter" "QStackedWidget" "QTabWidget"))
 
 (defmacro ^:private root
   "The running window's QWidget*."
@@ -13,14 +17,42 @@
        (throw (ex-info "glimmer-qt: no running window" {})))
      (cpp/unbox (:* cpp/QWidget) (:ptr win#))))
 
+(defmacro ^:private null? [p]
+  `(cpp/== ~p cpp/nullptr))
+
+(defmacro ^:private find-widget
+  "The QWidget* with objectName `id` in the running window, or nullptr:
+  findChild<QWidget *>, given its options, since jank doesn't fill in a
+  member template's default arguments."
+  [id]
+  `((cpp/dsl (~'QObject.findChild (:* ~'QWidget)))
+    (root) (cpp/glimmer_qt.qstr (str ~id)) cpp/Qt.FindChildrenRecursively))
+
 (defmacro ^:private with-widget
   "Bind `sym` to the QWidget* with objectName `id` in the running window."
   [[sym id] & body]
   `(let [id# ~id
-         ~sym (cpp/glimmer_qt.find (root) (str id#))]
-     (when (cpp/== ~sym cpp/nullptr)
+         ~sym (find-widget id#)]
+     (when (null? ~sym)
        (throw (ex-info (str "glimmer-qt: no widget with :id " id#) {:id id#})))
      ~@body))
+
+(defmacro ^:private collect
+  "[expr ...] for `i` from 0 below `n`. A loop, not a fn: a jank fn can't close
+  over a native value."
+  [[i n] expr]
+  `(loop [~i 0
+          acc# []]
+     (if (< ~i ~n)
+       (recur (inc ~i) (conj acc# ~expr))
+       acc#)))
+
+(defmacro ^:private widget-id
+  "The :id of QWidget* `c`, nil for nullptr."
+  [c]
+  `(let [c# ~c]
+     (when-not (null? c#)
+       (cpp/glimmer_qt.str (.objectName c#)))))
 
 (defn- acted!
   "Throw unless an action found the kind of widget it acts on."
@@ -32,28 +64,81 @@
 (defn exists?
   "Whether a widget with this :id is in the running window."
   [id]
-  (boolean (and @qt/window
-                (not (cpp/== (cpp/glimmer_qt.find (root) (str id)) cpp/nullptr)))))
+  (boolean (and @qt/window (not (null? (find-widget id))))))
 
-(defn click! [id] (with-widget [w id] (acted! (cpp/glimmer_qt.click w) id "a button")))
-(defn type! [id s] (with-widget [w id] (acted! (cpp/glimmer_qt.type w (str s)) id "an entry")))
+(defn click! [id]
+  (with-widget [w id]
+    (let [b (widget/qobject-cast QAbstractButton w)]
+      (acted! (not (null? b)) id "a button")
+      (.click b))))
+
+(defn type! [id s]
+  (with-widget [w id]
+    (let [e (widget/qobject-cast QLineEdit w)]
+      (acted! (not (null? e)) id "an entry")
+      (.setText e (cpp/glimmer_qt.qstr (str s))))))
+
 (defn choose!
   "Pick the item at `index` of a combo, as a user would."
   [id index]
-  (with-widget [w id] (acted! (cpp/glimmer_qt.choose w (cpp/cast cpp/int index)) id "a combo with that item")))
-(defn press-return! [id] (with-widget [w id] (acted! (cpp/glimmer_qt.press_return w) id "an entry")))
-(defn text [id] (with-widget [w id] (cpp/glimmer_qt.text_of w)))
-(defn value [id] (with-widget [w id] (cpp/glimmer_qt.value_of w)))
+  (with-widget [w id]
+    (let [c (widget/qobject-cast QComboBox w)]
+      (acted! (and (not (null? c)) (< -1 index (.count c))) id "a combo with that item")
+      (.setCurrentIndex c (cpp/cast cpp/int index))
+      ;; a signal is a member function: this emits it
+      (.activated c (cpp/cast cpp/int index)))))
+
+(defn press-return! [id]
+  (with-widget [w id]
+    (let [e (widget/qobject-cast QLineEdit w)]
+      (acted! (not (null? e)) id "an entry")
+      (.returnPressed e))))
+
+(defn text [id]
+  (with-widget [w id]
+    (let [label (widget/qobject-cast QLabel w)
+          button (widget/qobject-cast QAbstractButton w)
+          entry (widget/qobject-cast QLineEdit w)
+          combo (widget/qobject-cast QComboBox w)]
+      (cond
+        (not (null? label)) (cpp/glimmer_qt.str (.text label))
+        (not (null? button)) (cpp/glimmer_qt.str (.text button))
+        (not (null? entry)) (cpp/glimmer_qt.str (.text entry))
+        (not (null? combo)) (cpp/glimmer_qt.str (.currentText combo))))))
+
+(defn value [id]
+  (with-widget [w id]
+    (let [slider (widget/qobject-cast QAbstractSlider w)
+          progress (widget/qobject-cast QProgressBar w)
+          combo (widget/qobject-cast QComboBox w)]
+      (cond
+        (not (null? slider)) (int (.value slider))
+        (not (null? progress)) (int (.value progress))
+        (not (null? combo)) (int (.currentIndex combo))))))
+
 (defn cursor
   "An entry's cursor position."
   [id]
-  (with-widget [w id] (cpp/glimmer_qt.cursor_of w)))
+  (with-widget [w id]
+    (let [e (widget/qobject-cast QLineEdit w)]
+      (if (null? e) -1 (int (.cursorPosition e))))))
+
 (defn insert!
   "Type `s` into an entry at its cursor."
   [id s]
-  (with-widget [w id] (acted! (cpp/glimmer_qt.insert w (str s)) id "an entry")))
-(defn move-cursor! [id position] (with-widget [w id] (cpp/glimmer_qt.set_cursor w (cpp/cast cpp/int position))) nil)
-(defn font [id] (with-widget [w id] (cpp/glimmer_qt.font_of w)))
+  (with-widget [w id]
+    (let [e (widget/qobject-cast QLineEdit w)]
+      (acted! (not (null? e)) id "an entry")
+      (.insert e (cpp/glimmer_qt.qstr (str s))))))
+
+(defn move-cursor! [id position]
+  (with-widget [w id]
+    (let [e (widget/qobject-cast QLineEdit w)]
+      (when-not (null? e)
+        (.setCursorPosition e (cpp/cast cpp/int position)))))
+  nil)
+
+(defn font [id] (with-widget [w id] (cpp/glimmer_qt.str (.toString (.font w)))))
 (defn font-size-weight
   "[pixel size, weight] of a widget's font."
   [id]
@@ -64,29 +149,79 @@
   "The colour a widget draws its text in, as #rrggbb."
   [id]
   (with-widget [w id] (.toStdString (.name (.color (.palette w) cpp/QPalette.WindowText)))))
-(defn style [id] (with-widget [w id] (cpp/glimmer_qt.style_of w)))
+(defn style [id] (with-widget [w id] (cpp/glimmer_qt.str (.styleSheet w))))
 (defn expands?
   "[horizontally? vertically?]"
   [id]
-  (with-widget [w id] [(cpp/glimmer_qt.expands w true) (cpp/glimmer_qt.expands w false)]))
-(defn child-count [id] (with-widget [w id] (cpp/glimmer_qt.children_of w)))
+  (with-widget [w id]
+    [(cpp/== (.horizontalPolicy (.sizePolicy w)) cpp/QSizePolicy.Expanding)
+     (cpp/== (.verticalPolicy (.sizePolicy w)) cpp/QSizePolicy.Expanding)]))
+(defn child-count
+  "How many children a box holds."
+  [id]
+  (with-widget [w id]
+    (let [l (widget/qobject-cast QBoxLayout (widget/layout-of w))]
+      (if (null? l) 0 (int (.count l))))))
 (defn child-ids
   "The :id of each child of a container, in its order: tabs, a splitter, a
   stack, a form, or a box or grid's layout order."
   [id]
-  (with-widget [w id] (cpp/glimmer_qt.child_ids w)))
+  (with-widget [w id]
+    (let [tabs (widget/qobject-cast QTabWidget w)
+          splitter (widget/qobject-cast QSplitter w)
+          stack (widget/qobject-cast QStackedWidget w)
+          l (widget/layout-of w)
+          form (widget/qobject-cast QFormLayout l)]
+      (filterv some?
+               (cond
+                 (not (null? tabs)) (collect [i (.count tabs)] (widget-id (.widget tabs (cpp/cast cpp/int i))))
+                 (not (null? splitter)) (collect [i (.count splitter)] (widget-id (.widget splitter (cpp/cast cpp/int i))))
+                 (not (null? stack)) (collect [i (.count stack)] (widget-id (.widget stack (cpp/cast cpp/int i))))
+                 (not (null? form)) (collect [r (.rowCount form)]
+                                      (let [item (.itemAt form (cpp/cast cpp/int r) cpp/QFormLayout.FieldRole)]
+                                        (when-not (null? item) (widget-id (.widget item)))))
+                 (not (null? l)) (collect [i (.count l)]
+                                   (let [item (.itemAt l (cpp/cast cpp/int i))]
+                                     (when-not (null? item) (widget-id (.widget item)))))
+                 :else [])))))
 (defn labels
   "The tab labels of tabs, or the row labels of a form, in order."
   [id]
-  (with-widget [w id] (cpp/glimmer_qt.labels_of w)))
+  (with-widget [w id]
+    (let [tabs (widget/qobject-cast QTabWidget w)
+          form (widget/qobject-cast QFormLayout (widget/layout-of w))]
+      (cond
+        (not (null? tabs)) (collect [i (.count tabs)] (cpp/glimmer_qt.str (.tabText tabs (cpp/cast cpp/int i))))
+        (not (null? form)) (collect [r (.rowCount form)]
+                             (let [item (.itemAt form (cpp/cast cpp/int r) cpp/QFormLayout.LabelRole)]
+                               (when-not (null? item)
+                                 (let [label (widget/qobject-cast QLabel (.widget item))]
+                                   (when-not (null? label)
+                                     (cpp/glimmer_qt.str (.text label)))))))
+        :else []))))
 (defn layout-metrics
   "[spacing left top right bottom] of a container's layout."
   [id]
-  (with-widget [w id] (cpp/glimmer_qt.layout_metrics w)))
+  (with-widget [w id]
+    (let [l (widget/layout-of w)]
+      (when-not (null? l)
+        (let [m (.contentsMargins l)]
+          [(.spacing l) (.left m) (.top m) (.right m) (.bottom m)])))))
 (defn cell
   "[row column row-span column-span] of a widget in a grid."
   [id]
-  (with-widget [w id] (cpp/glimmer_qt.cell_of w)))
+  (with-widget [w id]
+    (let [p (.parentWidget w)]
+      (when-not (null? p)
+        (let [g (widget/qobject-cast QGridLayout (.layout p))]
+          (when-not (null? g)
+            ;; (cpp/int 0), not (cpp/cast cpp/int 0): a vector of those keeps 0
+            (let [r (cpp/int 0)
+                  c (cpp/int 0)
+                  rs (cpp/int 0)
+                  cs (cpp/int 0)]
+              (.getItemPosition g (.indexOf g w) (cpp/& r) (cpp/& c) (cpp/& rs) (cpp/& cs))
+              [r c rs cs])))))))
 (defn property
   "Q_PROPERTY `qt-name` (e.g. \"value\") of a widget: an enum's as its key
   names, nil when it has no such property."
@@ -97,20 +232,25 @@
   would: its change signals fire."
   [id qt-name v]
   (with-widget [w id]
-    (acted! (if (integer? v)
-              (cpp/glimmer_qt.user_write_int w (str qt-name) (cpp/cast cpp/long v))
-              (cpp/glimmer_qt.user_write_str w (str qt-name) (str v)))
-            id (str "a widget with a writable " qt-name))))
+    (let [meta (.metaObject w)
+          i (.indexOfProperty meta (str qt-name))]
+      (acted! (and (<= 0 i)
+                   (boolean (if (integer? v)
+                              (.write (.property meta i) w (cpp/QVariant. (cpp/cast cpp/qlonglong v)))
+                              (.write (.property meta i) w (cpp/QVariant. (cpp/glimmer_qt.qstr (str v)))))))
+              id (str "a widget with a writable " qt-name)))))
 
 (defn screenshot!
   "Save the running window as an image at `path` (PNG for a .png path).
   Works on the offscreen platform too."
   [path]
-  (when-not (cpp/glimmer_qt.grab (root) (str path))
+  (when-not (.save (.grab (root)) (cpp/glimmer_qt.qstr (str path)))
     (throw (ex-info (str "glimmer-qt: could not save a screenshot to " path) {:path path})))
   nil)
 
 (defn unattached-count
   "How many widgets exist but were never attached to a window."
   []
-  (cpp/glimmer_qt.unattached_count))
+  ;; findChildren<QWidget *>, given its arguments: a null name matches any
+  (int (.size (#cpp (QObject.findChildren (:* QWidget))
+               (cpp/glimmer_qt.holder) (cpp/QString.) cpp/Qt.FindDirectChildrenOnly))))
