@@ -1,5 +1,5 @@
 (ns feedback.main
-  (:require [feedback.model :as m] [slipstream.core :as path]))
+  (:require [feedback.model :as m] [feedback.motif :as motif]))
 
 (cpp/raw "#include <feedback/window.hpp>")
 
@@ -7,17 +7,9 @@
 ;; No path handles or pointers survive initialization.
 (defn geometry! [box]
   (let [w (cpp/unbox (:* cpp/feedback.Window) box)]
-    (doseq [[commands lengths close?]
-            [[[[:rect -1.18 -0.68 2.36 1.36]] [0 2.36 3.72 6.08] true]
-             [[[:move-to -0.12 0] [:line-to 0.12 0]] [0 0.24] false]
-             [[[:move-to 0 -0.12] [:line-to 0 0.12]] [0 0.24] false]]]
-      (path/with-path [p]
-        (doseq [cmd commands] (path/path-command! p cmd))
-        (let [length (path/arc-length p)]
-          (doseq [s lengths]
-            (let [{:keys [x y]} (path/sample p (/ s length))]
-              (if (zero? s) (cpp/.move w x y) (cpp/.line w x y)))))
-        (when close? (cpp/.closeContour w))))))
+    (doseq [[[x y] & points] (motif/contours)]
+      (cpp/.move w x y)
+      (doseq [[x y] points] (cpp/.line w x y)))))
 
 (def actions [nil :pause :reset :longer :shorter :pan :tilt :roll :zoom])
 (defn poll [box state]

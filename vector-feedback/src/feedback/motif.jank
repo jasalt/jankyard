@@ -1,0 +1,16 @@
+(ns feedback.motif
+  (:require [slipstream.core :as path]))
+
+;; The same Slipstream samples feed both the Qt window and the web asset.
+;; Closed contours repeat their first point at the end.
+(defn contours []
+  (mapv (fn [[commands distances]]
+          (path/with-path [p]
+            (doseq [cmd commands] (path/path-command! p cmd))
+            (let [length (path/arc-length p)]
+              (mapv (fn [s]
+                      (let [{:keys [x y]} (path/sample p (/ s length))] [x y]))
+                    distances))))
+        [[[[:rect -1.18 -0.68 2.36 1.36]] [0 2.36 3.72 6.08 0]]
+         [[[:move-to -0.12 0] [:line-to 0.12 0]] [0 0.24]]
+         [[[:move-to 0 -0.12] [:line-to 0 0.12]] [0 0.24]]]))
