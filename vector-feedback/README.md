@@ -30,6 +30,12 @@ export JANK="$(nix build ../../jank --no-link --print-out-paths)/bin/jank"
 ./run
 ```
 
+**`patchelf: command not found`:** Install `patchelf` with `sudo dnf install patchelf` in the same Fedora environment where you launch the demo, then retry `./run`. Keep your existing `JANK` export; no rebuild is needed. Without `sudo`, supply `patchelf` just for this run:
+
+```sh
+nix shell nixpkgs#patchelf --command ./run
+```
+
 A startup error mentioning `getPollyPluginInfo` and `LLVM_23.1` can mean Nix Clang loaded Fedora's LLVM instead of its matching Nix build. The launcher refreshes `target/jank-sys` automatically, preferring Jank's own Clang/LLVM while using Fedora's loader and libc for Qt. To check the actual selection after running `./run`:
 
 ```sh
