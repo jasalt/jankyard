@@ -1,0 +1,59 @@
+(ns slipstream.atlas
+  (:require [slipstream.core :as path]))
+
+;; Compile the optional atlas implementation once, in this module only.
+(cpp/raw "#include <slughorn/slughorn.cpp>
+#include <slughorn/canvas.hpp>
+namespace slipstream { inline slughorn::Key named_key(std::string name) { return slughorn::Key(std::move(name)); } }")
+
+(defn make-atlas [& [{:keys [texture-width curve-precision]
+                      :or {texture-width 512 curve-precision 32} :as opts}]]
+  (when-not (and (every? #{:texture-width :curve-precision} (keys opts))
+                 (integer? texture-width) (<= 1 texture-width 0xffffffff)
+                 (zero? (bit-and texture-width (dec texture-width)))
+                 (#{16 32} curve-precision))
+    (throw (ex-info "invalid atlas options" {:opts opts})))
+  (let [p (cpp/new cpp/slughorn.Atlas texture-width)]
+    (when (= 16 curve-precision)
+      (cpp/.setCurveTextureFormat p cpp/slughorn.Atlas.TextureData.Format.RGBA16F))
+    (atom (cpp/box p))))
+
+(defn- live [atlas]
+  (or @atlas (throw (ex-info "atlas is destroyed" {}))))
+
+(defn destroy! [atlas]
+  (when-let [box @atlas]
+    (reset! atlas nil)
+    (cpp/delete (cpp/unbox (:* cpp/slughorn.Atlas) box)))
+  atlas)
+
+(defmacro with-atlas [[atlas opts] & body]
+  `(let [~atlas (make-atlas ~opts)]
+     (try ~@body (finally (destroy! ~atlas)))))
+
+(defn built? [atlas]
+  (cpp/.isBuilt (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas))))
+
+(defn build! [atlas]
+  (cpp/.build (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas)))
+  atlas)
+
+(defn define-shape! [atlas path key]
+  (when-not (or (keyword? key) (string? key))
+    (throw (ex-info "expected named shape key" {:key key})))
+  (when (built? atlas) (throw (ex-info "atlas is already built" {})))
+  (let [a (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas))
+        p (cpp/unbox (:* cpp/slughorn.canvas.Path) (or @path (throw (ex-info "path is destroyed" {}))))
+        k (cpp/slipstream.named_key (if (keyword? key) (subs (str key) 1) key))
+        canvas (cpp/slughorn.canvas.Canvas. (cpp/* a))]
+    (when-not (cpp/.defineShape canvas (cpp/* p) k)
+      (throw (ex-info "cannot define an empty shape" {:key key}))))
+  atlas)
+
+(defn texture-info [atlas kind]
+  (when-not (built? atlas) (throw (ex-info "build atlas before reading textures" {})))
+  (when-not (#{:curve :band} kind) (throw (ex-info "unknown texture kind" {:kind kind})))
+  (let [a (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas))
+        t (if (= kind :curve) (cpp/.getCurveTextureData a) (cpp/.getBandTextureData a))]
+    {:width (cpp/.-width t) :height (cpp/.-height t)
+     :byte-count (cpp/.size (cpp/.-bytes t))}))

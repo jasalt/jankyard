@@ -1,0 +1,16 @@
+(require '[slipstream.core :as path] '[slipstream.atlas :as atlas])
+
+(atlas/with-atlas [a {:texture-width 512 :curve-precision 16}]
+  (assert (not (atlas/built? a)))
+  (path/with-path [p]
+    (path/path-command! p [:rect 0 0 10 5])
+    (atlas/define-shape! a p :box))
+  (atlas/build! a)
+  (assert (atlas/built? a))
+  (doseq [kind [:curve :band]]
+    (let [{:keys [width height byte-count]} (atlas/texture-info a kind)]
+      (assert (= width 512))
+      (assert (pos? height))
+      (assert (pos? byte-count)))))
+
+(println "Slipstream atlas tests passed")
