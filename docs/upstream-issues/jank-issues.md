@@ -31,6 +31,7 @@ draft and a reproduction in the dated directories here (see the last section).
 - [#531](https://github.com/jank-lang/jank/issues/531) Calling member function templates with explicit type parameters: fixed for members only. Free function templates are drafted here.
 - [#482](https://github.com/jank-lang/jank/issues/482) `cpp/cast` from `void*` to `char*`: fixed. Base-to-derived downcasts are drafted here.
 - [#1058](https://github.com/jank-lang/jank/issues/1058) `recur` assigned loop slots without temporaries: fixed.
+- [#277](https://github.com/jank-lang/jank/issues/277) A non-ASCII string literal fails to lex: fixed for UTF-8 locales. Under the C locale it fails the same way (drafted here, `utf8-locale`).
 
 ## Not filed
 
@@ -55,6 +56,7 @@ jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 | [`2026-12-02-jank-nrepl-output-capture`](2026-12-02-jank-nrepl-output-capture/) | nREPL output capture redirects the whole process's stdout and stderr, taking other threads' output |
 | [`2026-12-02-jank-module-cache-freshness`](2026-12-02-jank-module-cache-freshness/) | The compiled-module cache is reused after a header the module `:include`s changes |
 | [`2026-12-02-jank-nrepl-syntax-quote-splice`](2026-12-02-jank-nrepl-syntax-quote-splice/) | Over nREPL, a `defmacro` whose syntax-quote uses `~@` fails: "`clojure.core/concat*` is private" |
+| [`2026-12-02-jank-utf8-locale`](2026-12-02-jank-utf8-locale/) | Non-ASCII characters depend on the process locale: under `LANG=C`, `(char 233)` throws, `int` gives 0 and the reader rejects UTF-8 |
 
 Each was reproduced on 2026-12-02 with jank built from `main` at `15a4be9`
 (2026-11-27), clang and LLVM 23.1.0, Fedora 44 x86_64.

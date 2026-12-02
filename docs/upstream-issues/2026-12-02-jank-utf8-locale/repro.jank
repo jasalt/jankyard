@@ -1,0 +1,19 @@
+;; jank decodes and encodes UTF-8 through the C library's multibyte functions,
+;; which follow the process locale. This file is ASCII only, so that it can be
+;; read in any locale: "cafe" with an e acute comes from C++ as UTF-8 bytes.
+(ns repro)
+
+(cpp/raw "inline char const *cafe() { return \"caf\\xc3\\xa9\"; }")
+(def cafe (str (cpp/cafe)))
+
+(println "LANG:" (str (cpp/getenv "LANG")) " text:" cafe)
+(doseq [form ['(seq cafe)
+              '(int (last (seq cafe)))
+              '(char 233)
+              '(int \u00e9)
+              '(read-string (str "\"" cafe "\""))
+              '(read-string (str "\\" (last (seq cafe))))]]
+  (println (pr-str form) "=>"
+           (try (pr-str (eval form))
+                (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e))))
+                (catch cpp/std.exception e (str "exception: " (.what e))))))
