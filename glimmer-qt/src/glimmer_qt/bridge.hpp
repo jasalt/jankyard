@@ -2,8 +2,7 @@
 
 /* The C++ half of glimmer-qt: what jank can't say directly. Plain (non-GC) `new`
  * for Qt-owned objects, catching jank exceptions before they unwind through
- * Qt's event loop, the containers' layout operations, and the few values that
- * aren't plain properties (size policies, fonts, palettes, combo items).
+ * Qt's event loop, the containers' layout operations, and combo items.
  * Widgets, properties and signals go through reflect.hpp; everything else is
  * called from jank. Included by
  * glimmer-qt.widget and glimmer-qt.core; jank's prelude (object_ref, make_box,
@@ -265,47 +264,6 @@ namespace glimmer_qt
   {
     delete w;
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-  }
-
-  /* key is the font prop (_glimmer_font_size or _glimmer_font_weight), v its
-   * value, 0 when unset. The font is rebuilt from the requested attributes only;
-   * Qt inherits every attribute a font leaves unset, so an unset prop reverts. */
-  inline void set_font(QWidget * const w, char const * const key, int const v)
-  {
-    w->setProperty(key, v);
-    QFont f;
-    if(auto const px{ w->property("_glimmer_font_size").toInt() }; px > 0)
-      f.setPixelSize(px);
-    if(auto const weight{ w->property("_glimmer_font_weight").toInt() }; weight > 0)
-      f.setWeight(static_cast<QFont::Weight>(weight));
-    w->setFont(f);
-  }
-
-  inline void set_color(QWidget * const w, char const * const color)
-  {
-    if(!*color)
-    {
-      w->setPalette(QPalette{});
-      return;
-    }
-    auto p{ w->palette() };
-    p.setColor(QPalette::WindowText, QColor::fromString(qstr(color)));
-    p.setColor(QPalette::Text, QColor::fromString(qstr(color)));
-    w->setPalette(p);
-  }
-
-  /* Expand along one axis, or put back the policy the widget had before glimmer
-   * first changed it. */
-  inline void set_expand(QWidget * const w, bool const horizontal, bool const expand)
-  {
-    auto p{ w->sizePolicy() };
-    auto const key{ horizontal ? "_glimmer_hpolicy" : "_glimmer_vpolicy" };
-    if(!w->property(key).isValid())
-      w->setProperty(key, static_cast<int>(horizontal ? p.horizontalPolicy() : p.verticalPolicy()));
-    auto const policy{ expand ? QSizePolicy::Expanding
-                              : static_cast<QSizePolicy::Policy>(w->property(key).toInt()) };
-    horizontal ? p.setHorizontalPolicy(policy) : p.setVerticalPolicy(policy);
-    w->setSizePolicy(p);
   }
 
   /* The layout of any container that has one, a scroll area's inside it (the

@@ -41,8 +41,7 @@ C++ is what jank can't express directly:
   be constructed by name,
 - the generic signal receiver,
 - catching jank exceptions before they unwind through Qt's event loop,
-- the containers' layout operations, and the few values that aren't plain
-  properties: size policies, fonts, palettes and combo items.
+- the containers' layout operations and combo items, which need a downcast.
 
 Everything else is jank, so all widget behaviour can be redefined at a REPL.
 

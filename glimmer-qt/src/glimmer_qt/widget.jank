@@ -15,7 +15,8 @@
   (:require [glimmer.backend :as b]
             [glimmer.core :as ui]
             [glimmer-qt.reflect :as reflect])
-  (:include "glimmer_qt/bridge.hpp" "glimmer_qt/reflect.hpp"))
+  (:include "glimmer_qt/bridge.hpp" "glimmer_qt/reflect.hpp"
+            "QColor" "QFont" "QPalette" "QSizePolicy"))
 
 (defmacro ptr
   "The QWidget* of a widget map. A macro: a jank fn can't return a native pointer."
@@ -54,6 +55,57 @@
 ;; A prop is a setter (fn [widget value]) plus the value it resets to when a
 ;; render drops it, or, in a curated tag's spec, the key of one of its class's
 ;; properties as glimmer-qt.reflect names them.
+(defn- set-font!
+  "Font prop `key` (_glimmer_font_size or _glimmer_font_weight) to `v`, 0 when
+  unset. The font is rebuilt from the requested attributes only; Qt inherits
+  every attribute a font leaves unset, so an unset prop reverts."
+  [w key v]
+  (let [p (ptr w)
+        f (cpp/QFont.)]
+    (.setProperty p key (cpp/QVariant. (cpp/cast cpp/int v)))
+    (let [px (.toInt (.property p "_glimmer_font_size"))
+          weight (.toInt (.property p "_glimmer_font_weight"))]
+      (when (pos? px)
+        (.setPixelSize f px))
+      (when (pos? weight)
+        ;; cpp/cast refuses int to enum
+        (.setWeight f (cpp/unsafe-cast cpp/QFont.Weight weight))))
+    (.setFont p f)))
+
+(defn- set-color!
+  "Text colour `color`, as QColor::fromString reads it, or the inherited
+  palette for \"\"."
+  [w color]
+  (let [p (ptr w)]
+    (if (empty? color)
+      (.setPalette p (cpp/QPalette.))
+      ;; a copy: .palette is a const reference
+      (let [palette (cpp/QPalette. (.palette p))
+            c (cpp/QColor.fromString (cpp/glimmer_qt.qstr color))]
+        (.setColor palette cpp/QPalette.WindowText c)
+        (.setColor palette cpp/QPalette.Text c)
+        (.setPalette p palette)))))
+
+(defn- set-expand!
+  "Expand along one axis, or put back the policy the widget had before glimmer
+  first changed it."
+  [w horizontal? expand?]
+  (let [p (ptr w)
+        policy (.sizePolicy p)
+        key (if horizontal? "_glimmer_hpolicy" "_glimmer_vpolicy")]
+    (when-not (.isValid (.property p key))
+      ;; cpp/cast refuses enum to int and int to enum
+      (.setProperty p key (cpp/QVariant. (cpp/unsafe-cast cpp/int (if horizontal?
+                                                                     (.horizontalPolicy policy)
+                                                                     (.verticalPolicy policy))))))
+    (let [v (if expand?
+              cpp/QSizePolicy.Expanding
+              (cpp/unsafe-cast cpp/QSizePolicy.Policy (.toInt (.property p key))))]
+      (if horizontal?
+        (.setHorizontalPolicy policy v)
+        (.setVerticalPolicy policy v)))
+    (.setSizePolicy p policy)))
+
 (def common
   "The props every tag takes besides its class's properties."
   {:id :object-name
@@ -64,11 +116,11 @@
    :min-width :minimum-width
    :min-height :minimum-height
    :style :style-sheet
-   :hexpand [#(cpp/glimmer_qt.set_expand (ptr %1) true (boolean %2)) false]
-   :vexpand [#(cpp/glimmer_qt.set_expand (ptr %1) false (boolean %2)) false]
-   :font-size [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_size" (cpp/cast cpp/int %2)) 0]
-   :font-weight [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_weight" (cpp/cast cpp/int %2)) 0]
-   :color [#(cpp/glimmer_qt.set_color (ptr %1) (str %2)) ""]
+   :hexpand [#(set-expand! %1 true (boolean %2)) false]
+   :vexpand [#(set-expand! %1 false (boolean %2)) false]
+   :font-size [#(set-font! %1 "_glimmer_font_size" %2) 0]
+   :font-weight [#(set-font! %1 "_glimmer_font_weight" %2) 0]
+   :color [#(set-color! %1 (str %2)) ""]
    ;; where the widget goes in its container: tabs, a form, a grid
    :tab-label [#(cpp/glimmer_qt.set_tab_label (ptr %1) (str %2)) ""]
    :form-label [#(cpp/glimmer_qt.set_form_label (ptr %1) (str %2)) ""]
