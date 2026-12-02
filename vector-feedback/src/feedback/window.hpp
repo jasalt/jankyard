@@ -26,7 +26,9 @@ class Window : public QWidget {
   QImage image;
   QPainter ink;
   QTransform view;
-  QElapsedTimer clock;
+  QElapsedTimer clock, sampleClock, benchmarkClock;
+  quint64 produced = 0, lastPainted = 0, sampleFrames = 0;
+  double fps = 0;
   QPointF previous;
   std::deque<Event> events;
   double scale() const { return std::min(width()/3.2, height()/2.0); }
@@ -43,7 +45,13 @@ public:
     if(events.empty()) return {0};
     auto e = events.front(); events.pop_front(); return e;
   }
-  double elapsed() { return clock.restart()/1000.0; }
+  void startBenchmark() { benchmarkClock.start(); }
+  double benchmarkFps(int frames) const { return frames * 1e9 / benchmarkClock.nsecsElapsed(); }
+  double elapsed() {
+    const double seconds = clock.nsecsElapsed() * 1e-9;
+    clock.restart();
+    return seconds;
+  }
   void begin() {
     if(image.size()!=size()) image=QImage(size(),QImage::Format_RGB32);
     image.fill(QColor(2,3,6));
@@ -69,15 +77,27 @@ public:
       ink.setFont(font); ink.setPen(color); ink.drawText(view.map(QPointF(x,y)),text);
     };
     label(-1.49,.88,.052,{166,214,242},"PICTURE PLANE / VECTOR FEEDBACK");
-    label(1.03,.88,.041,{90,255,190},paused?"PAUSED":"LIVE / 60 Hz");
+    label(.92,.88,.041,{90,255,190},QString("%1 / %2 FPS").arg(paused ? "PAUSED" : "LIVE")
+          .arg(fps > 0 ? QString::number(fps,'f',1) : QStringLiteral("--")));
     label(-1.49,-.855,.037,{191,217,230},"LEFT DRAG pan   RIGHT DRAG yaw/pitch   MIDDLE DRAG roll   WHEEL dolly");
     label(-1.49,-.935,.035,{102,153,179},QString("SPACE pause  R reset  +/- tail %1   zoom %2  roll %3  yaw %4  pitch %5")
           .arg(tail).arg(zoom,0,'f',3).arg(roll*57.2958,0,'f',1).arg(yaw*57.2958,0,'f',1).arg(pitch*57.2958,0,'f',1));
-    ink.end(); update();
+    ink.end(); ++produced; update();
   }
   bool capture(std::string path) const { return image.save(QString::fromStdString(path),"PPM"); }
 protected:
-  void paintEvent(QPaintEvent*) override { QPainter(this).drawImage(0,0,image); }
+  void paintEvent(QPaintEvent*) override {
+    QPainter(this).drawImage(0,0,image);
+    if (lastPainted == produced) return; // expose/repaint of the same frame
+    lastPainted = produced;
+    if (!sampleClock.isValid()) { sampleClock.start(); return; }
+    ++sampleFrames;
+    const auto ns = sampleClock.nsecsElapsed();
+    if (ns >= 500000000) {
+      fps = sampleFrames * 1e9 / ns;
+      sampleClock.restart(); sampleFrames = 0;
+    }
+  }
   void keyPressEvent(QKeyEvent* e) override {
     if(e->isAutoRepeat()) return;
     switch(e->key()) {
