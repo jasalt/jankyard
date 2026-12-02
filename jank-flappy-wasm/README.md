@@ -2,7 +2,7 @@
 
 [`jank/example/gui/flappy-bird`](https://github.com/jank-lang/jank/blob/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank) runs in the browser **byte-for-byte unmodified**. It uses persistent maps and vectors, `update-in`, `reduce`/`reduced`, `volatile!`, destructuring, `def` at runtime and raygui. The build copies the file from `$JANK_SRC` and `cmp`s it at the end.
 
-**[Live demo](https://janky-bird-wasm.pages.dev)** · [`index.html`](index.html) is self-contained (6.6 MB, 1.47 MB gzipped) and opens from `file://` in a browser with WebAssembly memory64 and WebGL. **Safari does not support [WebAssembly Memory64](https://caniuse.com/wf-wasm-memory64)** (nor do other iOS browsers, which use WebKit); use Chrome or Firefox. The page shows this note when it detects Safari. Click "New game"; Space flaps, P pauses, ENTER after a crash returns to the menu.
+**[Live demo](https://janky-bird-wasm.pages.dev)** · [`index.html`](index.html) is self-contained (6.6 MB, 1.47 MB gzipped) and opens from `file://` in a browser with WebAssembly memory64 and WebGL. **Safari does not support [WebAssembly Memory64](https://caniuse.com/wf-wasm-memory64)** (nor do other iOS browsers, which use WebKit); use Chrome or Firefox. The page shows this note, with [`safari-fail.webp`](safari-fail.webp), when it detects Safari; deploy that image next to `index.html`. Click "New game"; Space flaps, P pauses, ENTER after a crash returns to the menu.
 
 This differs from [`../emscripten-flappybird`](../emscripten-flappybird/), which ports a *different* game (raylib-jlt) with static pointer-free state and no `clojure.core`. Here, the code running in the browser is the same code that runs on the desktop.
 
