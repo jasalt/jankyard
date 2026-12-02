@@ -7,14 +7,12 @@ Code is jank unless one of three reasons keeps it in C++:
   item comes back to the list below once jank has it.
 - **Performance (measured):** a measurement shows jank is too slow here.
 
-A row marked **To move** has no reason left: the move is on the list below.
-
 Every claim below was checked on 2026-12-02 against jank `main` at
 [`15a4be9`](https://github.com/jank-lang/jank/commit/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd)
 (clang and LLVM 23.1.0) and Qt 6.11.2. "Validated" means a probe ran the jank
 form. Drafts for jank issues are in [`upstream-issues/`](upstream-issues/), and
 [`upstream-issues/jank-issues.md`](upstream-issues/jank-issues.md) maps the existing ones.
-When code crosses the boundary, update this file in the same commit.
+When code crosses the boundary, update this file, citing the commit that moved it.
 
 This covers `glimmer/` and `glimmer-qt/`. `slipstream/` documents its own
 boundary in its README.
@@ -30,8 +28,6 @@ boundary in its README.
 | Callables Qt calls: the destroyed hook, queued work, timers | `bridge.hpp`: `track`, `post`, `call_var`, `dispatch` | **Not yet in jank.** A jank fn can't be made a C++ lambda or function pointer (same as the row above). They hold ids, not jank objects (see glimmer-qt's README). |
 | The exception guard around every call from Qt | `bridge.hpp`: `guard`, `handled`, `pending_exception`, `rethrow_pending` | **Not yet in jank.** It wraps the C++ callables above. A jank catch-all binds nil (draft [`catch-default-binds-nil`](upstream-issues/2026-12-02-jank-catch-default-binds-nil/)), and jank code throws three kinds of exception ([#1029](https://github.com/jank-lang/jank/issues/1029)). |
 | Child operations of boxes, splitters, stacks, tabs, forms and grids; a tab's or form row's label; combo items; the scroll area's inner layout | `bridge.hpp`: `append` … `remove`, `*_insert`, `*_index`, `*_move`, `detach`, `form_*`, `grid_add`, `set_tab_label`, `set_form_label`, `set_cell`, `combo_clear`, `combo_add`, `layout`, `any_layout` | **Not yet in jank.** Each needs the concrete class (`QBoxLayout::insertWidget`, `QSplitter`, `QComboBox`, …), but jank refuses base-to-derived casts (draft [`cpp-cast-downcast`](upstream-issues/2026-12-02-jank-cpp-cast-downcast/)), and `qobject_cast<T>` needs explicit template arguments (draft above). Adding, removing and replacing through `QLayout` works from jank (validated), but stays beside the reorder that can't. |
-| Font weight, size policies | `bridge.hpp`: `set_font`, `set_expand` | **To move.** `cpp/cast` refuses `int` → `QFont::Weight` and `int` → `QSizePolicy::Policy`, but `cpp/unsafe-cast` does both (validated). `cpp/cast` is in draft [`cpp-cast-downcast`](upstream-issues/2026-12-02-jank-cpp-cast-downcast/). Font size works from jank (validated). |
-| Text colour | `bridge.hpp`: `set_color` | **To move.** `QPalette::setColor` works from jank (validated). It needs a copy of the palette, `(cpp/QPalette. (.palette w))`, as the C++ makes: `.palette` returns a `const QPalette &`, which is why the first probe found no overload. |
 | `QString` to and from jank strings | `bridge.hpp`: `str`, `qstr` | **Not yet in jank.** A jank fn can't take or return a `QString` ([book](https://book.jank-lang.org/cpp-interop/native-values.html), [#47](https://github.com/jank-lang/jank/issues/47)). These one-liners keep call sites short. |
 | Reading a class's properties and signals, writing by name, `QVariant` to jank | `reflect.hpp`: `prop_*`, `read_prop`, `write_*`, `method_count`, `signal_name`, `to_jank` | **Not yet in jank.** Every call works from jank (validated: a property's name, a write by name, a `typeId` against `QMetaType::Bool`). But `QVariant`, `QMetaProperty` and `QMetaMethod` can't cross jank fn boundaries ([#47](https://github.com/jank-lang/jank/issues/47)), so the jank version would be macros or one long fn. The specs built from these are jank (`reflect.jank`). |
 | Test automation | `automation.hpp` | **Not yet in jank.** Type checks and typed actions downcast (as above). Test-only. |
@@ -57,6 +53,7 @@ Both measured under the JIT on 2026-12-02. Neither justified keeping code in C++
 | Keeping a stack's or tabs' current page | `bridge.hpp`: `set_current`, `current_kept` | `223ad4a` |
 | Layout padding and spacing | `bridge.hpp`: `set_padding`, `set_spacing` | `28056f7` |
 | Polling a timed `deref` | glimmer `ratom.jank`: `cpp/raw` sleep helper | `0689dcb` |
+| Font size and weight, size policies, text colour (with `cpp/unsafe-cast` for the enums, and a copy of the `const QPalette &`) | `bridge.hpp`: `set_font`, `set_expand`, `set_color` | `7e29e89` (checks `707ebcc`) |
 
 ## To validate and implement in jank
 
@@ -69,9 +66,6 @@ Each item: what to do, and what it waits on.
   it to `QWidget*`?
 - [ ] **Box add, remove and replace through `QLayout`.** Validated. Move them
   once reorder can (needs `QBoxLayout`, so the downcast draft or the item above).
-- [ ] **Move `set_font`, `set_expand` and `set_color` to jank.** Validated: font
-  size, `cpp/unsafe-cast` to `QFont::Weight` and `QSizePolicy::Policy`, and
-  `setColor` on a copied palette with a colour from `QColor::fromString`.
 - [ ] **Queued work and timers through the receiver.** A `QTimer` connected by
   name and started with `QMetaObject::invokeMethod(timer, "start")` would
   remove `post`'s lambdas. Validate thread safety from a worker thread.
