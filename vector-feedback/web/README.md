@@ -51,7 +51,7 @@ for target in wasm32 wasm64; do
 done
 ```
 
-With Clang 21.1.8 the wasm32 compilation fails (`4 vs 8 bytes`); wasm64 accepts **only this width check**. Zero-extending a 32-bit pointer is not a fix: `oref` also stores inline doubles and high-bit pointer/integer tags in that slot, and its collector must recognize tagged heap roots. For wasm32 a possible port is a 64-bit **value word** independent of pointer width, with corresponding changes to codegen, the runtime ABI and GC scanning. For wasm64 the next milestone would be a target runtime that allocates, retains and collects tagged objects and loads an AOT module in a memory64-capable engine. Neither milestone requires WebGL. Neither `emcc` nor `zig` was installed for this probe; these are ABI conclusions, not failed full SDK builds.
+With Clang 21.1.8 the wasm32 compilation fails (`4 vs 8 bytes`); wasm64 accepts **only this width check**. Zero-extending a 32-bit pointer is not a fix: `oref` also stores inline doubles and high-bit pointer/integer tags in that slot, and its collector must recognize tagged heap roots. For wasm32 a possible port is a 64-bit **value word** independent of pointer width, with corresponding changes to codegen, the runtime ABI and GC scanning. For wasm64 the next milestone would be a target runtime that allocates, retains and collects tagged objects and loads an AOT module in a memory64-capable engine. Neither milestone requires WebGL. A [follow-up memory64 probe with Emscripten and Zig](wasm/memory64.md) ran both toolchains’ 64-bit controls in Node and compiled a small Jank AOT module to a Wasm object. The pinned BDWGC explicitly rejects wasm64 during compilation; no target libjank ran the module.
 
 | Approach | Assessment |
 | --- | --- |
