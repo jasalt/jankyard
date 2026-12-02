@@ -4,7 +4,13 @@
  * prop) and act as a user would, so the change goes through the same signals.
  * Included by glimmer-qt.automation only. */
 
+#include <QAbstractButton>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMetaProperty>
+#include <QProgressBar>
+#include <QSlider>
 
 #include "glimmer_qt/bridge.hpp"
 

@@ -239,6 +239,21 @@
            #(a/click! "keep")
            #(check "the others still fire" 2 @clicks)]))
 
+  ;; curated tags are reflective tags with names of their own on top
+  (let [texts (atom []) hidden? (r/atom true)]
+    (app! "curated" (fn [] [:vbox {}
+                            [:entry {:id "short" :max-length 3 :read-only false
+                                     :on-text-changed #(swap! texts conj %)}]
+                            [:button (cond-> {:id "flat" :label "flat" :flat true}
+                                       @hidden? (assoc :visible false))]])
+          [#(check "a curated tag takes its class's properties" [3 true]
+                   [(a/property "short" "maxLength") (a/property "flat" "flat")])
+           #(a/type! "short" "abcdef")
+           #(check "and its signals, under their own names" ["abc"] @texts)
+           #(check ":visible false hides it" false (a/property "flat" "visible"))
+           #(reset! hidden? false)
+           #(check "dropping :visible shows the widget again" true (a/property "flat" "visible"))]))
+
   ;; :qt/ tags: class, props and signals from Qt's meta-objects
   (let [minutes (r/atom 25) changes (atom []) suffix? (r/atom true) vertical? (r/atom false)]
     (app! "reflect" (fn [] [:vbox {}

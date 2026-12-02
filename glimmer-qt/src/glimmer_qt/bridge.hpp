@@ -1,9 +1,11 @@
 #pragma once
 
 /* The C++ half of glimmer-qt: what jank can't say directly. Plain (non-GC) `new`
- * for Qt-owned objects, lambdas for signal connections, catching jank
- * exceptions before they unwind through Qt's event loop, and the downcasts the
- * typed setters need. Everything else is called from jank. Included by
+ * for Qt-owned objects, catching jank exceptions before they unwind through
+ * Qt's event loop, the containers' layout operations, and the few values that
+ * aren't plain properties (size policies, fonts, palettes, combo items).
+ * Widgets, properties and signals go through reflect.hpp; everything else is
+ * called from jank. Included by
  * glimmer-qt.widget and glimmer-qt.core; jank's prelude (object_ref, make_box,
  * ...) is already in scope.
  *
@@ -14,16 +16,10 @@
 
 #include <QApplication>
 #include <QBoxLayout>
-#include <QCheckBox>
 #include <QComboBox>
-#include <QLabel>
-#include <QLineEdit>
 #include <QMetaObject>
-#include <QProgressBar>
-#include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
-#include <QSlider>
 #include <QTimer>
 #include <QWidget>
 
@@ -225,14 +221,6 @@ namespace glimmer_qt
     return s;
   }
 
-  inline QWidget *label() { return new QLabel{ holder() }; }
-  inline QWidget *button() { return new QPushButton{ holder() }; }
-  inline QWidget *entry() { return new QLineEdit{ holder() }; }
-  inline QWidget *check() { return new QCheckBox{ holder() }; }
-  inline QWidget *slider() { return new QSlider{ Qt::Horizontal, holder() }; }
-  inline QWidget *progress() { return new QProgressBar{ holder() }; }
-  inline QWidget *combo() { return new QComboBox{ holder() }; }
-
   inline void combo_clear(QWidget * const w)
   {
     QSignalBlocker const block{ w };
@@ -243,12 +231,6 @@ namespace glimmer_qt
   {
     QSignalBlocker const block{ w };
     static_cast<QComboBox *>(w)->addItem(qstr(label));
-  }
-
-  inline void combo_select(QWidget * const w, int const index)
-  {
-    QSignalBlocker const block{ w };
-    static_cast<QComboBox *>(w)->setCurrentIndex(index);
   }
 
   inline QWidget *spacer()
@@ -275,63 +257,6 @@ namespace glimmer_qt
   {
     delete w;
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-  }
-
-  inline void set_text(QWidget * const w, char const * const s)
-  {
-    QSignalBlocker const block{ w };
-    if(auto * const x = qobject_cast<QLabel *>(w)) x->setText(qstr(s));
-    else if(auto * const x = qobject_cast<QAbstractButton *>(w)) x->setText(qstr(s));
-    /* setText moves the cursor to the end even for the same text, which would
-     * make the cursor jump while the user types in the middle */
-    else if(auto * const x = qobject_cast<QLineEdit *>(w))
-    {
-      if(x->text() != qstr(s)) x->setText(qstr(s));
-    }
-  }
-
-  inline void set_wrap(QWidget * const w, bool const v)
-  {
-    static_cast<QLabel *>(w)->setWordWrap(v);
-  }
-
-  inline void set_default(QWidget * const w, bool const v)
-  {
-    static_cast<QPushButton *>(w)->setDefault(v);
-  }
-
-  inline void set_style(QWidget * const w, char const * const s)
-  {
-    w->setStyleSheet(qstr(s));
-  }
-
-  inline void set_placeholder(QWidget * const w, char const * const s)
-  {
-    static_cast<QLineEdit *>(w)->setPlaceholderText(qstr(s));
-  }
-
-  inline void set_checked(QWidget * const w, bool const v)
-  {
-    QSignalBlocker const block{ w };
-    static_cast<QAbstractButton *>(w)->setChecked(v);
-  }
-
-  inline void set_bound(QWidget * const w, bool const lower, int const v)
-  {
-    QSignalBlocker const block{ w };
-    if(auto * const x = qobject_cast<QSlider *>(w))
-      lower ? x->setMinimum(v) : x->setMaximum(v);
-    else if(auto * const x = qobject_cast<QProgressBar *>(w))
-      lower ? x->setMinimum(v) : x->setMaximum(v);
-  }
-
-  inline void set_value(QWidget * const w, int const v)
-  {
-    QSignalBlocker const block{ w };
-    if(auto * const x = qobject_cast<QSlider *>(w)) x->setValue(v);
-    /* A progress bar ignores an out-of-range value rather than clamping it. */
-    else if(auto * const x = qobject_cast<QProgressBar *>(w))
-      x->setValue(qBound(x->minimum(), v, x->maximum()));
   }
 
   /* key is the font prop (_glimmer_font_size or _glimmer_font_weight), v its
@@ -403,59 +328,6 @@ namespace glimmer_qt
     layout(parent)->removeWidget(child);
     child->hide();
     child->deleteLater();
-  }
-
-  /* Each connects one signal of `w` to `event` of widget `wid`: the lambda holds
-   * no jank object (see dispatch). */
-  inline void on_clicked(QWidget * const w, long long const wid, char const * const event)
-  {
-    QObject::connect(static_cast<QAbstractButton *>(w),
-                     &QAbstractButton::clicked,
-                     [wid, e = std::string{ event }] { guard([&] { dispatch(wid, e); }); });
-  }
-
-  inline void on_toggled(QWidget * const w, long long const wid, char const * const event)
-  {
-    QObject::connect(static_cast<QAbstractButton *>(w),
-                     &QAbstractButton::toggled,
-                     [wid, e = std::string{ event }](bool const v) {
-                       guard([&] { dispatch(wid, e, jank::runtime::make_box(v)); });
-                     });
-  }
-
-  inline void on_text(QWidget * const w, long long const wid, char const * const event)
-  {
-    QObject::connect(static_cast<QLineEdit *>(w),
-                     &QLineEdit::textChanged,
-                     [wid, e = std::string{ event }](QString const &s) {
-                       guard([&] { dispatch(wid, e, str(s)); });
-                     });
-  }
-
-  inline void on_return(QWidget * const w, long long const wid, char const * const event)
-  {
-    QObject::connect(static_cast<QLineEdit *>(w),
-                     &QLineEdit::returnPressed,
-                     [wid, e = std::string{ event }] { guard([&] { dispatch(wid, e); }); });
-  }
-
-  /* activated: a user's choice only, not a programmatic change */
-  inline void on_activated(QWidget * const w, long long const wid, char const * const event)
-  {
-    QObject::connect(static_cast<QComboBox *>(w),
-                     &QComboBox::activated,
-                     [wid, e = std::string{ event }](int const i) {
-                       guard([&] { dispatch(wid, e, jank::runtime::make_box(i)); });
-                     });
-  }
-
-  inline void on_value(QWidget * const w, long long const wid, char const * const event)
-  {
-    QObject::connect(static_cast<QSlider *>(w),
-                     &QSlider::valueChanged,
-                     [wid, e = std::string{ event }](int const v) {
-                       guard([&] { dispatch(wid, e, jank::runtime::make_box(v)); });
-                     });
   }
 
   /* Run job `job` (glimmer-qt.core/run-job!) on the GUI thread after delay_ms.

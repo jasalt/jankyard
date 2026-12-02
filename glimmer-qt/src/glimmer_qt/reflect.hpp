@@ -1,27 +1,39 @@
 #pragma once
 
-/* Reflection over Qt's meta-object system, for :qt/ClassName tags
- * (glimmer-qt.reflect): construct a widget class by name, list and write its
- * Q_PROPERTYs by name, and connect any of its signals by name. The tag specs
- * are built from these in jank. */
+/* Reflection over Qt's meta-object system (glimmer-qt.reflect): construct a
+ * widget class by name, list and write its Q_PROPERTYs by name, and connect
+ * any of its signals by name. Every tag's spec is built from these in jank. */
 
 #include <QCalendarWidget>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QCommandLinkButton>
 #include <QDateTimeEdit>
 #include <QDial>
 #include <QFontComboBox>
+#include <QGroupBox>
 #include <QKeySequenceEdit>
 #include <QLCDNumber>
+#include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMetaMethod>
 #include <QMetaProperty>
 #include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QScrollBar>
+#include <QSlider>
 #include <QSpinBox>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QTabWidget>
 #include <QTextEdit>
 #include <QToolButton>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -32,9 +44,11 @@
 #define GLIMMER_QT_CLASSES(X)                                                    \
   X(QCalendarWidget) X(QCheckBox) X(QComboBox) X(QCommandLinkButton) X(QDateEdit) \
   X(QDateTimeEdit) X(QDial) X(QDoubleSpinBox) X(QFontComboBox) X(QFrame)        \
-  X(QKeySequenceEdit) X(QLCDNumber) X(QLabel) X(QLineEdit) X(QListWidget)       \
-  X(QPlainTextEdit) X(QProgressBar) X(QPushButton) X(QRadioButton) X(QScrollBar) \
-  X(QSlider) X(QSpinBox) X(QTextEdit) X(QTimeEdit) X(QToolButton)
+  X(QGroupBox) X(QKeySequenceEdit) X(QLCDNumber) X(QLabel) X(QLineEdit)         \
+  X(QListWidget) X(QPlainTextEdit) X(QProgressBar) X(QPushButton)              \
+  X(QRadioButton) X(QScrollArea) X(QScrollBar) X(QSlider) X(QSpinBox)          \
+  X(QSplitter) X(QStackedWidget) X(QTabWidget) X(QTextEdit) X(QTimeEdit)       \
+  X(QToolButton) X(QWidget)
 
 namespace glimmer_qt
 {
@@ -203,10 +217,11 @@ namespace glimmer_qt
     return jank::runtime::make_box(m.name().constData());
   }
 
-  /* Receives any signal of the widget it belongs to and dispatches it, its
-   * arguments boxed. A slot index past QObject's own methods names one of its
-   * connections: with no receiver meta-object given, QMetaObject::connect
-   * delivers through qt_metacall, which needs no moc. */
+  /* Receives any signal of the widget it belongs to and dispatches it with its
+   * first `nargs` arguments boxed, or all of them when nargs is negative. A
+   * slot index past QObject's own methods names one of its connections: with
+   * no receiver meta-object given, QMetaObject::connect delivers through
+   * qt_metacall, which needs no moc. */
   class receiver final : public QObject
   {
   public:
@@ -217,10 +232,10 @@ namespace glimmer_qt
       setObjectName("_glimmer_receiver");
     }
 
-    bool add(QWidget * const w, QMetaMethod const &signal, char const * const event)
+    bool add(QWidget * const w, QMetaMethod const &signal, char const * const event, int const nargs)
     {
       auto const slot{ QObject::staticMetaObject.methodCount() + static_cast<int>(wired.size()) };
-      wired.push_back({ signal, event });
+      wired.push_back({ signal, event, nargs });
       return static_cast<bool>(
         QMetaObject::connect(w, signal.methodIndex(), this, slot, Qt::DirectConnection));
     }
@@ -240,6 +255,7 @@ namespace glimmer_qt
     {
       QMetaMethod signal;
       std::string event;
+      int nargs;
     };
 
     void fire(connection const &c, void ** const args) const
@@ -247,7 +263,9 @@ namespace glimmer_qt
       guard([&] {
         using namespace jank::runtime;
         detail::native_persistent_vector boxed;
-        for(int i{}; i < c.signal.parameterCount(); ++i)
+        auto const n{ c.nargs < 0 ? c.signal.parameterCount()
+                                  : std::min(c.nargs, c.signal.parameterCount()) };
+        for(int i{}; i < n; ++i)
           boxed = boxed.push_back(to_jank(QVariant{ c.signal.parameterMetaType(i), args[i + 1] }));
         call_var("glimmer-qt.widget",
                  "dispatch!",
@@ -262,11 +280,13 @@ namespace glimmer_qt
   };
 
   /* Connect `w`'s signal named `signal` (the first, if it is overloaded) to
-   * `event` of widget `wid`. False when it has no such signal. */
+   * `event` of widget `wid`, passing on its first `nargs` arguments (all when
+   * negative). False when it has no such signal. */
   inline bool connect_signal(QWidget * const w,
                              long long const wid,
                              char const * const signal,
-                             char const * const event)
+                             char const * const event,
+                             int const nargs)
   {
     auto const *meta{ w->metaObject() };
     for(int i{}; i < meta->methodCount(); ++i)
@@ -278,7 +298,7 @@ namespace glimmer_qt
         w->findChild<QObject *>("_glimmer_receiver", Qt::FindDirectChildrenOnly)) };
       if(!r)
         r = new receiver{ w, wid };
-      return r->add(w, m, event);
+      return r->add(w, m, event, nargs);
     }
     return false;
   }

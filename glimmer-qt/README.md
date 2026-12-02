@@ -30,27 +30,33 @@ calls it through FFI.
 jank calls C++ directly, so this port drops the bridge and talks to **Qt
 Widgets** from jank, much as
 [glimmer-gtk](https://yogthos.net/posts/2026-08-29-glimmer-ui.html) wraps GTK4
-in a few hundred lines. `bridge.hpp` holds only what jank can't express
-directly:
+in a few hundred lines. It also deviates from upstream where jank allows
+something better: **every tag is built on Qt's meta-objects**. A widget class
+lists its properties and signals at runtime, so a tag's props are property
+writes by name and its events are signal connections by name, through one
+generic receiver (`reflect.hpp`). No widget has C++ of its own. What's left in
+C++ is what jank can't express directly:
 
-- plain (non-GC) `new` for objects Qt owns,
-- lambdas for signal connections that call back into jank,
+- plain (non-GC) `new` for objects Qt owns, and the list of classes that can
+  be constructed by name,
+- the generic signal receiver,
 - catching jank exceptions before they unwind through Qt's event loop,
-- the downcasts the per-widget setters need.
+- the containers' layout operations, and the few values that aren't plain
+  properties: size policies, fonts, palettes and combo items.
 
-Everything else is jank calling Qt.
+Everything else is jank, so all widget behaviour can be redefined at a REPL.
 
-The hiccup vocabulary and event signatures follow upstream's, for the widgets
-there are. Upstream also has tray icons, services, media, multiple windows,
+The curated tags' names and event signatures follow upstream's, for the
+widgets there are. Upstream also has tray icons, services, media, multiple windows,
 pointer areas, image/text-area/scroll widgets and QML extensions. Those are not
 ported.
 
 ```
 src/glimmer_qt/core.jank        the backend map, event loop, later!, quit!, :on-error
-src/glimmer_qt/widget.jank      tag specs: constructor, props, events; event dispatch
-src/glimmer_qt/bridge.hpp       the C++ half (included by the jank namespaces)
-src/glimmer_qt/reflect.jank     :qt/ClassName tags from Qt's meta-objects (opt-in)
-src/glimmer_qt/reflect.hpp      its C++ half
+src/glimmer_qt/widget.jank      tags: the registry, curated and :qt/ tags; event dispatch
+src/glimmer_qt/reflect.jank     tag specs read from Qt's meta-objects
+src/glimmer_qt/reflect.hpp      its C++ half: classes by name, properties, signals
+src/glimmer_qt/bridge.hpp       the rest of the C++ (included by the jank namespaces)
 src/glimmer_qt/automation.jank  find by :id, click, type, read text, screenshot: for tests
 src/glimmer_qt/automation.hpp   its C++ half
 examples/glimmer_qt/            counter and hello (from upstream), todo
@@ -75,9 +81,12 @@ test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 Every tag also takes `:id` (Qt's objectName), `:tooltip`, `:sensitive`,
 `:visible`, `:min-width`, `:min-height`, `:hexpand`, `:vexpand`, `:font-size`,
 `:font-weight`, `:color` and `:style` (a Qt style sheet, e.g.
-`"background: #222; border-radius: 6px"`). An unknown tag, prop or event throws. A prop a
-render drops goes back to its default; `:hexpand`/`:vexpand` false and dropped
-font props restore what the widget had before.
+`"background: #222; border-radius: 6px"`). And every tag takes its class's
+properties and signals too (see `:qt/` tags below): `[:entry {:max-length 3
+:on-text-changed f}]`, `[:button {:label "OK" :flat true}]`. An unknown tag,
+prop or event throws. A prop a render drops goes back to its class's default;
+`:hexpand`/`:vexpand` false and dropped font props restore what the widget had
+before.
 
 Behaviour:
 
@@ -97,9 +106,21 @@ Behaviour:
   order in the props map doesn't matter and a value a narrower range clamped
   comes back when the range widens.
 - **Controlled values compare old with new props.** An entry's `:text` is set
-  only when the prop changes, so a re-render never clobbers typing.
-- **Adding widgets.** `glimmer-qt.widget/register!` adds a tag, also from a
-  running REPL:
+  only when the prop changes, and only when it differs from what the entry
+  shows, so a re-render never clobbers typing or moves the cursor.
+- **Adding widgets.** `glimmer-qt.widget/curate` makes a tag from a Qt class
+  with names of its own on top, and `register!` adds it, also from a running
+  REPL. This is how `:slider` is made:
+
+  ```clojure
+  (w/register! :slider
+    (w/curate "QSlider" {:ctor horizontal-slider            ; optional
+                         :props {:min :minimum :max :maximum} ; a property, or [setter default]
+                         :together [:min :max :value]
+                         :events {:on-change ["valueChanged" 1]}})) ; signal, arguments passed
+  ```
+
+  A spec can also be written out in full:
 
   ```clojure
   {:ctor #(cpp/box (make-it))
@@ -109,8 +130,9 @@ Behaviour:
   ```
 
   `(w/ptr w)` gives a widget's `QWidget*`. An event's fn connects the signal
-  in C++, to a lambda that calls `glimmer_qt::dispatch(wid, event, args...)`
-  with `(:wid w)`, `(name event)` and the boxed arguments. A `:container?` widget must have a
+  once: `(glimmer-qt.reflect/connector "signalName" nargs)`, or C++ that calls
+  `glimmer_qt::dispatch(wid, event, args...)` with `(:wid w)`, `(name event)`
+  and the boxed arguments. A `:container?` widget must have a
   `QBoxLayout`, which holds its children, or be a `QScrollArea` around a widget
   that has one; other kinds of container (a grid, tabs) need their own child
   operations first.
@@ -127,13 +149,11 @@ still queued, and scheduling with no app running throws.
 
 ## Any widget class: `:qt/` tags
 
-Requiring `glimmer-qt.reflect` makes the widget classes listed in
-`reflect.hpp` tags, read from Qt's meta-objects instead of written per widget:
-writable `Q_PROPERTY`s are props, signals are events, both in kebab case.
+Each widget class listed in `reflect.hpp` is a tag under its own name, read
+from Qt's meta-objects: writable `Q_PROPERTY`s are props, signals are events,
+both in kebab case.
 
 ```clojure
-(require 'glimmer-qt.reflect)
-
 [:qt/QSpinBox {:maximum 90 :value @minutes :suffix " min"
                :on-value-changed #(reset! minutes %)}]
 [:qt/QDial {:maximum 90 :value @minutes :notches-visible true}]
@@ -169,13 +189,13 @@ uses `QT_QPA_PLATFORM=offscreen` unless the variable is already set:
 DISPLAY=:99 QT_QPA_PLATFORM=xcb ./run-tests     # e.g. under Xvfb
 ```
 
-Status: 88 of 88 smoke assertions pass on `offscreen`, AOT-built against the
+Status: 93 of 93 smoke assertions pass on `offscreen`, AOT-built against the
 system Qt and under the JIT with devenv's Qt. Besides the examples, the smoke
 test covers handlers that come and go, range props, prop resets, failed
-creation, exceptions from handlers with and without `:on-error`, handlers
-after a collection and after their container is removed, `:qt/` tags,
-scheduling across runs, style sheets, combos, scrolling lists and typing
-mid-text.
+creation, exceptions from handlers with and without `:on-error`, curated tags
+taking their class's properties and signals, handlers after a collection and
+after their container is removed, `:qt/` tags, scheduling across runs, style
+sheets, combos, scrolling lists and typing mid-text.
 The counter idles at about 66 MB RSS (13 MB binary).
 
 ### Nix-built jank on a non-Nix distro
@@ -206,9 +226,11 @@ As of this jank version:
 - Qt keeps signal lambdas and queued work in memory the GC doesn't scan, so
   they hold ids, not jank objects (see Behaviour). C++ reaches jank through a
   var looked up per call (`glimmer_qt::call_var`).
-- Downcasts (`qobject_cast`) and `QString` operators don't resolve from jank,
-  which is why the per-widget setters are C++. A `QSignalBlocker` in a `let`
-  works: its destructor runs at the end of the `let`.
+- Downcasts (`qobject_cast`) and `QString`'s `!=` don't resolve from jank (see
+  `../docs/upstream-issues`). Writing properties by name through
+  `QMetaProperty` needs neither, which is one reason the tags are reflective.
+  A `QSignalBlocker` in a `let` works: its destructor runs at the end of the
+  `let`.
 - C++ can't be redefined at the REPL: a second `cpp/raw` with the same
   function is a clang redefinition error, so a REPL-defined helper gets a new
   name per version. A `cpp/raw` and the first form using it must be evaluated

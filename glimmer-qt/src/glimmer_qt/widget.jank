@@ -4,13 +4,18 @@
   its signal connections dispatch by, :handlers holds the latest render's :on-*
   fns and :connected the events wired so far.
 
-  Event signatures match glimmer-gtk and glimmer-qt: :on-click and :on-activate
-  take no arguments, :on-change receives the new text (entry) or value (slider),
-  :on-toggle the new checked state. Values set by a render never re-enter a
-  handler: every programmatic write runs under a QSignalBlocker."
+  Every tag is built on Qt's meta-objects (glimmer-qt.reflect): it takes its
+  class's properties as props and its signals as events, by their kebab-case
+  names, plus the common props. :qt/ClassName tags are just that; the curated
+  tags add names of their own, with the event signatures of glimmer-gtk and
+  upstream glimmer-qt: :on-click and :on-activate take no arguments,
+  :on-change receives the new text (entry) or value (slider), :on-toggle the
+  new checked state, :on-select the chosen index. Values set by a render never
+  re-enter a handler: every programmatic write runs under a QSignalBlocker."
   (:require [glimmer.backend :as b]
-            [glimmer.core :as ui])
-  (:include "glimmer_qt/bridge.hpp"))
+            [glimmer.core :as ui]
+            [glimmer-qt.reflect :as reflect])
+  (:include "glimmer_qt/bridge.hpp" "glimmer_qt/reflect.hpp"))
 
 (defmacro ptr
   "The QWidget* of a widget map. A macro: a jank fn can't return a native pointer."
@@ -45,101 +50,129 @@
   []
   (count @live))
 
-(defmacro ^:private on
-  "An :events entry for a bridge connector (fn [QWidget* wid event-name])."
-  [connector]
-  `(fn [w# k#] (~connector (ptr w#) (cpp/cast cpp/long (:wid w#)) (name k#))))
-
 ;; --- props -------------------------------------------------------------------
-;; Each prop is a setter (fn [widget value]) plus the value it resets to when
-;; a render drops it.
+;; A prop is a setter (fn [widget value]) plus the value it resets to when a
+;; render drops it, or, in a curated tag's spec, the key of one of its class's
+;; properties as glimmer-qt.reflect names them.
 (def common
-  "The props every tag takes."
-  {:id [#(.setObjectName (ptr %1) (cpp/glimmer_qt.qstr %2)) ""]
-   :tooltip [#(.setToolTip (ptr %1) (cpp/glimmer_qt.qstr %2)) ""]
-   :sensitive [#(.setEnabled (ptr %1) (boolean %2)) true]
-   :visible [#(.setHidden (ptr %1) (not %2)) true]
-   :min-width [#(.setMinimumWidth (ptr %1) (cpp/cast cpp/int %2)) 0]
-   :min-height [#(.setMinimumHeight (ptr %1) (cpp/cast cpp/int %2)) 0]
+  "The props every tag takes besides its class's properties."
+  {:id :object-name
+   :tooltip :tool-tip
+   :sensitive :enabled
+   ;; a new widget reads as hidden until its window shows: not a default to reset to
+   :visible [#(reflect/write-prop! %1 "visible" "bool" %2) true]
+   :min-width :minimum-width
+   :min-height :minimum-height
+   :style :style-sheet
    :hexpand [#(cpp/glimmer_qt.set_expand (ptr %1) true (boolean %2)) false]
    :vexpand [#(cpp/glimmer_qt.set_expand (ptr %1) false (boolean %2)) false]
    :font-size [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_size" (cpp/cast cpp/int %2)) 0]
    :font-weight [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_weight" (cpp/cast cpp/int %2)) 0]
-   :color [#(cpp/glimmer_qt.set_color (ptr %1) %2) ""]
-   :style [#(cpp/glimmer_qt.set_style (ptr %1) (str %2)) ""]})
-
-(def ^:private text
-  {:label [#(cpp/glimmer_qt.set_text (ptr %1) (str %2)) ""]})
+   :color [#(cpp/glimmer_qt.set_color (ptr %1) (str %2)) ""]})
 
 (def ^:private boxes
-  (merge common
-         {:spacing [#(.setSpacing (cpp/glimmer_qt.layout (ptr %1)) (cpp/cast cpp/int %2)) 0]
-          :padding [#(cpp/glimmer_qt.set_padding (ptr %1) (cpp/cast cpp/int %2)) 0]}))
+  {:spacing [#(.setSpacing (cpp/glimmer_qt.layout (ptr %1)) (cpp/cast cpp/int %2)) 0]
+   :padding [#(cpp/glimmer_qt.set_padding (ptr %1) (cpp/cast cpp/int %2)) 0]})
 
-(def ^:private ranged
-  (merge common
-         {:min [#(cpp/glimmer_qt.set_bound (ptr %1) true (cpp/cast cpp/int %2)) 0]
-          :max [#(cpp/glimmer_qt.set_bound (ptr %1) false (cpp/cast cpp/int %2)) 100]
-          :value [#(cpp/glimmer_qt.set_value (ptr %1) (cpp/cast cpp/int %2)) 0]}))
+(defn- entry-text!
+  "An entry's :text, set only when it differs from what the entry shows:
+  setText moves the cursor to the end even for the same text, which would make
+  it jump while the user types in the middle."
+  [w v]
+  (let [s (str v)]
+    (when-not (= s (reflect/read-prop w "text"))
+      (reflect/write-prop! w "text" "string" s))))
 
-;; tag -> {:ctor (fn [] boxed QWidget*), :props {key [setter default]},
-;;         :events {key connect-fn}, :together [key ...], :container? bool}
+(defn- progress-value!
+  "A progress bar's :value, clamped to its range: unlike a slider, a progress
+  bar ignores an out-of-range value."
+  [w v]
+  (reflect/write-prop! w "value" "int"
+                       (-> v
+                           (max (reflect/read-prop w "minimum"))
+                           (min (reflect/read-prop w "maximum")))))
+
+(defn- combo-items!
+  "A combo's :items, its labels. Replacing them resets the selection."
+  [w items]
+  (cpp/glimmer_qt.combo_clear (ptr w))
+  (doseq [item items]
+    (cpp/glimmer_qt.combo_add (ptr w) (str item))))
+
+(defn- horizontal-slider []
+  (let [b (reflect/new-widget "QSlider")]
+    (cpp/glimmer_qt.write_str (cpp/unbox (:* cpp/QWidget) b) "orientation" "Horizontal")
+    b))
+
+;; tag -> spec, or a delay of one: {:ctor (fn [] boxed QWidget*),
+;; :props {key [setter default]}, :events {key connect-fn}, :together [key ...],
+;; :container? bool}
 (defonce ^:private registry (atom {}))
 
 (defn register!
   "Add or replace the spec for `tag`: {:ctor (fn [] boxed QWidget*) :props {k
-  [setter default]} :events {:on-x (fn [widget event])} :container? bool},
-  where a setter is (fn [widget value]) and `ptr` gives a widget's QWidget*.
-  An event's fn connects the Qt signal, once, the first time a render gives the
-  event a handler: to C++ that calls glimmer_qt::dispatch with (:wid widget),
-  (name event) and the signal's arguments, boxed. Props whose setters
-  interact, like a range and the value it clamps, can be listed in :together:
-  they are applied after the others, in that order, and all of them whenever
-  one changes. Children are added, moved and removed through the widget's
-  layout, so a :container? widget must have a QBoxLayout (or be a QScrollArea
-  around a widget with one). The registry is open, so an app can add widgets
-  of its own."
+  [setter default]} :events {:on-x (fn [widget event])} :container? bool}, or a
+  delay of one, made on first use. A setter is (fn [widget value]) and `ptr`
+  gives a widget's QWidget*. An event's fn connects the Qt signal, once, the
+  first time a render gives the event a handler (see glimmer-qt.reflect/
+  connector, or have C++ call glimmer_qt::dispatch with (:wid widget), (name
+  event) and the signal's arguments, boxed). Props whose setters interact, like
+  a range and the value it clamps, can be listed in :together: they are applied
+  after the others, in that order, and all of them whenever one changes.
+  Children are added, moved and removed through the widget's layout, so a
+  :container? widget must have a QBoxLayout (or be a QScrollArea around a
+  widget with one). The registry is open, so an app can add widgets of its
+  own, also from a running REPL."
   [tag spec]
   (swap! registry assoc tag spec)
   tag)
 
-(register! :vbox {:ctor #(cpp/box (cpp/glimmer_qt.box true)) :props boxes :container? true})
-(register! :hbox {:ctor #(cpp/box (cpp/glimmer_qt.box false)) :props boxes :container? true})
-(register! :scroll {:ctor #(cpp/box (cpp/glimmer_qt.scroll)) :props boxes :container? true})
-(register! :label {:ctor #(cpp/box (cpp/glimmer_qt.label))
-                   :props (merge common text
-                                 {:wrap [#(cpp/glimmer_qt.set_wrap (ptr %1) (boolean %2)) false]})})
-(register! :button {:ctor #(cpp/box (cpp/glimmer_qt.button))
-                    :props (merge common text
-                                  {:highlighted [#(cpp/glimmer_qt.set_default (ptr %1) (boolean %2)) false]})
-                    :events {:on-click (on cpp/glimmer_qt.on_clicked)}})
-(register! :entry {:ctor #(cpp/box (cpp/glimmer_qt.entry))
-                   :props (merge common
-                                 {:text [#(cpp/glimmer_qt.set_text (ptr %1) (str %2)) ""]
-                                  :placeholder [#(cpp/glimmer_qt.set_placeholder (ptr %1) (str %2)) ""]})
-                   :events {:on-change (on cpp/glimmer_qt.on_text)
-                            :on-activate (on cpp/glimmer_qt.on_return)}})
-(register! :check {:ctor #(cpp/box (cpp/glimmer_qt.check))
-                   :props (merge common text
-                                 {:checked [#(cpp/glimmer_qt.set_checked (ptr %1) (boolean %2)) false]})
-                   :events {:on-toggle (on cpp/glimmer_qt.on_toggled)}})
-(register! :slider {:ctor #(cpp/box (cpp/glimmer_qt.slider)) :props ranged
-                    :together [:min :max :value]
-                    :events {:on-change (on cpp/glimmer_qt.on_value)}})
-(register! :progress {:ctor #(cpp/box (cpp/glimmer_qt.progress)) :props ranged
-                      :together [:min :max :value]})
-(register! :spacer {:ctor #(cpp/box (cpp/glimmer_qt.spacer)) :props common})
-(register! :combo {:ctor #(cpp/box (cpp/glimmer_qt.combo))
-                   :props (merge common
-                                 {:items [(fn [w items]
-                                            (cpp/glimmer_qt.combo_clear (ptr w))
-                                            (doseq [item items]
-                                              (cpp/glimmer_qt.combo_add (ptr w) (str item))))
-                                          []]
-                                  :selected [#(cpp/glimmer_qt.combo_select (ptr %1) (cpp/cast cpp/int %2)) -1]})
-                   ;; replacing the items resets the selection
-                   :together [:items :selected]
-                   :events {:on-select (on cpp/glimmer_qt.on_activated)}})
+(defn curate
+  "A delay of the spec for a widget of Qt class `class-name`, with `extra` on
+  top of what glimmer-qt.reflect reads: :props {key [setter default] or the key
+  of a property of the class}, :events {key [signal nargs]}, where the handler
+  gets the signal's first nargs arguments, and :ctor, :together and
+  :container? as register! takes them. The common props are included. A delay
+  of nil when reflect.hpp doesn't list the class."
+  [class-name extra]
+  (delay
+    (when-let [{:keys [props events] :as base} (reflect/class-spec class-name)]
+      (let [resolve (fn [m]
+                      (into {} (map (fn [[k v]]
+                                      [k (if (keyword? v)
+                                           (or (get props v)
+                                               (throw (ex-info (str "glimmer-qt: " class-name " has no property " v)
+                                                               {:class class-name :property v})))
+                                           v)]))
+                            m))]
+        (merge base
+               (dissoc extra :props :events)
+               {:props (merge props (resolve common) (resolve (:props extra)))
+                :events (merge events
+                               (into {} (map (fn [[k [signal nargs]]] [k (reflect/connector signal nargs)]))
+                                     (:events extra)))})))))
+
+(register! :vbox (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.box true)) :props boxes :container? true}))
+(register! :hbox (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.box false)) :props boxes :container? true}))
+(register! :scroll (curate "QScrollArea" {:ctor #(cpp/box (cpp/glimmer_qt.scroll)) :props boxes :container? true}))
+(register! :label (curate "QLabel" {:props {:label :text :wrap :word-wrap}}))
+(register! :button (curate "QPushButton" {:props {:label :text :highlighted :default}
+                                          :events {:on-click ["clicked" 0]}}))
+(register! :entry (curate "QLineEdit" {:props {:text [entry-text! ""] :placeholder :placeholder-text}
+                                       :events {:on-change ["textChanged" 1] :on-activate ["returnPressed" 0]}}))
+(register! :check (curate "QCheckBox" {:props {:label :text}
+                                       :events {:on-toggle ["toggled" 1]}}))
+(register! :slider (curate "QSlider" {:ctor horizontal-slider
+                                      :props {:min :minimum :max :maximum}
+                                      :together [:min :max :value]
+                                      :events {:on-change ["valueChanged" 1]}}))
+(register! :progress (curate "QProgressBar" {:props {:min :minimum :max :maximum :value [progress-value! 0]}
+                                             :together [:min :max :value]}))
+(register! :spacer (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.spacer))}))
+(register! :combo (curate "QComboBox" {:props {:items [combo-items! []] :selected :current-index}
+                                       ;; replacing the items resets the selection
+                                       :together [:items :selected]
+                                       :events {:on-select ["activated" 1]}}))
 
 ;; tag namespace -> (fn [tag] spec or nil), for tags made on demand (:qt/QSpinBox)
 (defonce ^:private resolvers (atom {}))
@@ -158,10 +191,14 @@
       (register! tag spec)
       spec)))
 
+;; Any class reflect.hpp lists, by its name: [:qt/QSpinBox {...}]
+(register-namespace! "qt" (fn [tag] @(curate (name tag) {})))
+
 (defn- spec! [tag]
-  (or (get @registry tag)
-      (resolve-tag tag)
-      (throw (ex-info (str "glimmer-qt: unknown tag " tag) {:tag tag}))))
+  (let [s (get @registry tag)]
+    (or (if (delay? s) @s s)
+        (resolve-tag tag)
+        (throw (ex-info (str "glimmer-qt: unknown tag " tag) {:tag tag})))))
 
 (defn- check-keys!
   "Throw unless every key of `props` is a prop or event `tag` has."
