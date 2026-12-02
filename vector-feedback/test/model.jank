@@ -1,0 +1,13 @@
+(require '[feedback.model :as m])
+(let [step #(m/advance % m/tick)
+      first-frame (step m/initial)
+      full (nth (iterate step first-frame) 55)
+      short (m/control full :shorter 0 0)]
+  (assert (= [m/identity-matrix] (:history first-frame)))
+  (assert (= 48 (count (:history full))))
+  (assert (= 38 (count (:history short))))
+  (assert (= (m/camera full) (second (:history full))))
+  (let [paused (m/control full :pause 0 0)] (assert (= paused (step paused))))
+  (assert (= 1.08 (:zoom (m/control full :zoom 0 100))))
+  (assert (= m/initial (m/control short :reset 0 0))))
+(println "Feedback model passed")

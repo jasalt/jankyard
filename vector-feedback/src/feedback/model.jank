@@ -1,0 +1,51 @@
+(ns feedback.model)
+
+(def identity-matrix [1 0 0 0 1 0 0 0 1])
+(def tick (/ 1.0 60))
+(def initial {:pan-x 0.008 :pan-y 0.0 :zoom 0.965 :roll 0.025 :yaw 0.012 :pitch -0.008
+              :tail 48 :paused false :history [] :pending 0.0 :time 0.0})
+
+(defn clamp [x lo hi] (max lo (min x hi)))
+
+;; Forward projective transform, row-major, in Y-up picture-plane units.
+(defn camera [{:keys [pan-x pan-y roll yaw pitch zoom]}]
+  (let [cr (cpp/cos (cpp/double roll)) sr (cpp/sin (cpp/double roll))
+        cy (cpp/cos (cpp/double yaw)) sy (cpp/sin (cpp/double yaw))
+        cp (cpp/cos (cpp/double pitch)) sp (cpp/sin (cpp/double pitch))
+        g (/ (- sy) 2.5) h (/ (* cy sp) 2.5)]
+    [(+ (* zoom cr cy) (* pan-x g)) (+ (* zoom (- (* cr sy sp) (* sr cp))) (* pan-x h)) pan-x
+     (+ (* zoom sr cy) (* pan-y g)) (+ (* zoom (+ (* sr sy sp) (* cr cp))) (* pan-y h)) pan-y
+     g h 1.0]))
+
+(defn multiply [a [b0 b1 b2 b3 b4 b5 b6 b7 b8]]
+  (let [row (fn [x y z] [(+ (* x b0) (* y b3) (* z b6))
+                          (+ (* x b1) (* y b4) (* z b7))
+                          (+ (* x b2) (* y b5) (* z b8))])]
+    (into (into (row (a 0) (a 1) (a 2)) (row (a 3) (a 4) (a 5)))
+          (row (a 6) (a 7) (a 8)))))
+
+(defn advance [state dt]
+  (if (:paused state) state
+    (let [h (camera state)]
+      (loop [s state t (+ (:pending state) (clamp dt 0.0 0.1))]
+        (if (< t tick) (assoc s :pending t)
+          (recur (-> s (update :time + tick)
+                     (update :history #(into [identity-matrix]
+                                             (map (fn [m] (multiply h m)) (take (dec (:tail s)) %)))))
+                 (- t tick)))))))
+
+(defn resize-tail [s delta]
+  (let [n (clamp (+ (:tail s) delta) 8 78)]
+    (assoc s :tail n :history (vec (take n (:history s))))))
+
+(defn control [s action dx dy]
+  (let [adjust (fn [s k delta limit] (update s k #(clamp (+ % delta) (- limit) limit)))]
+    (case action
+      :reset initial
+      :pause (update s :paused not)
+      :longer (resize-tail s 10)
+      :shorter (resize-tail s -10)
+      :zoom (update s :zoom #(clamp (+ % (* 0.008 dy)) 0.8 1.08))
+      :pan (-> s (adjust :pan-x (* dx 0.12) 0.15) (adjust :pan-y (* dy 0.12) 0.15))
+      :tilt (-> s (adjust :yaw (* dx 0.3) 0.35) (adjust :pitch (* dy -0.3) 0.35))
+      :roll (adjust s :roll (* dx 0.3) 0.3))))
