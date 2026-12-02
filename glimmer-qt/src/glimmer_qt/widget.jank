@@ -180,7 +180,7 @@
    :tooltip :tool-tip
    :sensitive :enabled
    ;; a new widget reads as hidden until its window shows: not a default to reset to
-   :visible [#(reflect/write-prop! %1 "visible" "bool" %2) true]
+   :visible [(reflect/setter "visible" "bool") true]
    :min-width :minimum-width
    :min-height :minimum-height
    :style :style-sheet
@@ -204,6 +204,10 @@
                 (.setContentsMargins (layout-of (ptr %1)) p p p p))
              0]})
 
+(def ^:private write-text! (reflect/setter "text" "string"))
+(def ^:private write-value! (reflect/setter "value" "int"))
+(def ^:private write-current-index! (reflect/setter "currentIndex" "int"))
+
 (defn- entry-text!
   "An entry's :text, set only when it differs from what the entry shows:
   setText moves the cursor to the end even for the same text, which would make
@@ -211,16 +215,15 @@
   [w v]
   (let [s (str v)]
     (when-not (= s (reflect/read-prop w "text"))
-      (reflect/write-prop! w "text" "string" s))))
+      (write-text! w s))))
 
 (defn- progress-value!
   "A progress bar's :value, clamped to its range: unlike a slider, a progress
   bar ignores an out-of-range value."
   [w v]
-  (reflect/write-prop! w "value" "int"
-                       (-> v
-                           (max (reflect/read-prop w "minimum"))
-                           (min (reflect/read-prop w "maximum")))))
+  (write-value! w (-> v
+                      (max (reflect/read-prop w "minimum"))
+                      (min (reflect/read-prop w "maximum")))))
 
 (defn- combo-items!
   "A combo's :items, its labels. Replacing them resets the selection."
@@ -322,7 +325,7 @@
   "Show page `i` of a stack or tabs, if it has one."
   [w i]
   (when (and i (<= 0 i) (< i (reflect/read-prop w "count")))
-    (reflect/write-prop! w "currentIndex" "int" i)))
+    (write-current-index! w i)))
 
 (defn- set-current! [w i]
   (.setProperty (ptr w) "_glimmer_current" (cpp/QVariant. (cpp/cast cpp/int i)))

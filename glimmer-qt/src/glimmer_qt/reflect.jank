@@ -51,23 +51,38 @@
   (throw (ex-info (str "glimmer-qt: " (:tag w) " can't set " qt-name " to " (pr-str v))
                   {:tag (:tag w) :property qt-name :value v})))
 
+(defn setter
+  "A fn [w v] that sets property `qt-name`, of kind `kind` (see
+  glimmer_qt::prop_kind), of widget `w` to `v`, without the write re-entering
+  a handler. It throws when `v` doesn't fit the kind or Qt can't convert it.
+  The kind is dispatched on here, once, not on every write."
+  [qt-name kind]
+  (case kind
+    "bool" (fn [w v]
+             (when-not (cpp/glimmer_qt.write_bool (ptr w) qt-name (boolean v))
+               (fail! w qt-name v)))
+    "int" (fn [w v]
+            (when-not (if (number? v)
+                        (cpp/glimmer_qt.write_int (ptr w) qt-name (cpp/cast cpp/long (long v)))
+                        false)
+              (fail! w qt-name v)))
+    "real" (fn [w v]
+             (when-not (if (number? v)
+                         (cpp/glimmer_qt.write_real (ptr w) qt-name (cpp/cast cpp/double (double v)))
+                         false)
+               (fail! w qt-name v)))
+    ("enum" "flags") (fn [w v]
+                       (when-not (cpp/glimmer_qt.write_str (ptr w) qt-name (enum-keys v))
+                         (fail! w qt-name v)))
+    (fn [w v]
+      (when-not (cpp/glimmer_qt.write_str (ptr w) qt-name (str v))
+        (fail! w qt-name v)))))
+
 (defn write-prop!
-  "Set property `qt-name` of widget `w`, of kind `kind` (see
-  glimmer_qt::prop_kind), to `v`, without the write re-entering a handler.
-  Throws when `v` doesn't fit the kind or Qt can't convert it."
+  "Set property `qt-name` of widget `w`, of kind `kind`, to `v`, as (setter
+  qt-name kind) does. For a one-off write: a prop's setter comes from setter."
   [w qt-name kind v]
-  (let [ok (case kind
-             "bool" (cpp/glimmer_qt.write_bool (ptr w) qt-name (boolean v))
-             "int" (if (number? v)
-                     (cpp/glimmer_qt.write_int (ptr w) qt-name (cpp/cast cpp/long (long v)))
-                     false)
-             "real" (if (number? v)
-                      (cpp/glimmer_qt.write_real (ptr w) qt-name (cpp/cast cpp/double (double v)))
-                      false)
-             ("enum" "flags") (cpp/glimmer_qt.write_str (ptr w) qt-name (enum-keys v))
-             (cpp/glimmer_qt.write_str (ptr w) qt-name (str v)))]
-    (when-not ok
-      (fail! w qt-name v))))
+  ((setter qt-name kind) w v))
 
 (defn read-prop
   "Property `qt-name` of widget `w`: an enum's as its key names, nil when there
@@ -106,7 +121,7 @@
                               :when (not= "other" kind)
                               :let [qt-name (cpp/glimmer_qt.prop_name (qwidget proto) i)]]
                           [(keyword (kebab qt-name))
-                           [(fn [w v] (write-prop! w qt-name kind v))
+                           [(setter qt-name kind)
                             (cpp/glimmer_qt.read_prop (qwidget proto) qt-name)]]))
             events (into {}
                          (for [i (range (cpp/glimmer_qt.method_count (qwidget proto)))
