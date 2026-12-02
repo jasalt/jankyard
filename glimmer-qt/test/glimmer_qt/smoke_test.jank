@@ -129,6 +129,14 @@
            #(check "dropped font props revert" (a/font "plain") (a/font "styled"))
            #(check "a style sheet" "" (a/style "styled"))]))
 
+  (let [gap (r/atom 5)]
+    (app! "layout" (fn [] [:vbox {} [:vbox (cond-> {:id "spaced"} @gap (assoc :spacing @gap :padding 7))]
+                           [:scroll {:id "scrolled" :spacing 3 :padding 2}]])
+          [#(check "spacing and padding" [5 7 7 7 7] (a/layout-metrics "spaced"))
+           #(check "inside a scroll area too" [3 2 2 2 2] (a/layout-metrics "scrolled"))
+           #(reset! gap nil)
+           #(check "and back to the defaults" [0 0 0 0 0] (a/layout-metrics "spaced"))]))
+
   (let [style (r/atom "color: red")]
     (app! "style" (fn [] [:vbox {:id "box" :style @style}])
           [#(check "a style sheet applies" "color: red" (a/style "box"))

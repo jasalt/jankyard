@@ -189,6 +189,18 @@ namespace glimmer_qt
       detail::native_persistent_vector{ make_box(r), make_box(c), make_box(rs), make_box(cs) });
   }
 
+  /* [spacing left top right bottom] of a container's layout. */
+  inline object_ref layout_metrics(QWidget * const w)
+  {
+    using namespace jank::runtime;
+    auto * const l{ any_layout(w) };
+    if(!l) return jank_nil;
+    auto const m{ l->contentsMargins() };
+    return make_box<obj::persistent_vector>(detail::native_persistent_vector{
+      make_box(l->spacing()), make_box(m.left()), make_box(m.top()), make_box(m.right()),
+      make_box(m.bottom()) });
+  }
+
   inline int children_of(QWidget * const w)
   {
     auto * const l{ layout(w) };

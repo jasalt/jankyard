@@ -69,6 +69,10 @@
   "The tab labels of tabs, or the row labels of a form, in order."
   [id]
   (with-widget [w id] (cpp/glimmer_qt.labels_of w)))
+(defn layout-metrics
+  "[spacing left top right bottom] of a container's layout."
+  [id]
+  (with-widget [w id] (cpp/glimmer_qt.layout_metrics w)))
 (defn cell
   "[row column row-span column-span] of a widget in a grid."
   [id]

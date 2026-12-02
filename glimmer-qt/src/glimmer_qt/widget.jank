@@ -79,8 +79,10 @@
 
 (def ^:private boxes
   "The props of a container with a layout."
-  {:spacing [#(cpp/glimmer_qt.set_spacing (ptr %1) (cpp/cast cpp/int %2)) 0]
-   :padding [#(cpp/glimmer_qt.set_padding (ptr %1) (cpp/cast cpp/int %2)) 0]})
+  {:spacing [#(.setSpacing (cpp/glimmer_qt.any_layout (ptr %1)) (cpp/cast cpp/int %2)) 0]
+   :padding [#(let [p (cpp/cast cpp/int %2)]
+                (.setContentsMargins (cpp/glimmer_qt.any_layout (ptr %1)) p p p p))
+             0]})
 
 (defn- entry-text!
   "An entry's :text, set only when it differs from what the entry shows:

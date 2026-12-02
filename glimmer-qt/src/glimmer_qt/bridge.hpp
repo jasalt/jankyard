@@ -308,22 +308,14 @@ namespace glimmer_qt
     w->setSizePolicy(p);
   }
 
-  /* The layout of any container that has one, a scroll area's inside it. */
+  /* The layout of any container that has one, a scroll area's inside it (the
+   * one downcast the padding and spacing props need). */
   inline QLayout *any_layout(QWidget * const w)
   {
     if(auto * const s = qobject_cast<QScrollArea *>(w)) return any_layout(s->widget());
     return w->layout();
   }
 
-  inline void set_padding(QWidget * const w, int const p)
-  {
-    any_layout(w)->setContentsMargins(p, p, p, p);
-  }
-
-  inline void set_spacing(QWidget * const w, int const v)
-  {
-    any_layout(w)->setSpacing(v);
-  }
 
   inline void append(QWidget * const parent, QWidget * const child)
   {

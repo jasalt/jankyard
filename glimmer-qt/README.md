@@ -204,15 +204,15 @@ uses `QT_QPA_PLATFORM=offscreen` unless the variable is already set:
 DISPLAY=:99 QT_QPA_PLATFORM=xcb ./run-tests     # e.g. under Xvfb
 ```
 
-Status: 110 of 110 smoke assertions pass on `offscreen`, AOT-built against the
+Status: 114 of 114 smoke assertions pass on `offscreen`, AOT-built against the
 system Qt and under the JIT with devenv's Qt. Besides the examples, the smoke
 test covers handlers that come and go, range props, prop resets, failed
 creation, exceptions from handlers with and without `:on-error`, curated tags
 taking their class's properties and signals, handlers after a collection and
 after their container is removed, tabs, splitters, stacks, forms, grids and
-group boxes under keyed reorders, replacements and removals, `:qt/` tags,
-scheduling across runs, style sheets, combos, scrolling lists and typing
-mid-text.
+group boxes under keyed reorders, replacements and removals, spacing and
+padding, `:qt/` tags, scheduling across runs, style sheets, combos, scrolling
+lists and typing mid-text.
 The counter idles at about 66 MB RSS (13 MB binary).
 
 ### Nix-built jank on a non-Nix distro
