@@ -22,6 +22,22 @@ git submodule update --init ../slipstream/vendor/SlugHorn
 
 Set `JANK=/path/to/jank` if it isn't on PATH. On x86-64 Fedora with Nix Jank and system Qt, `run` also needs `patchelf` for the local loader workaround. `SLIPSTREAM` overrides the default `../slipstream` source tree.
 
+**Nix Jank + Fedora Qt:** From this directory in a Fedora shell, run:
+
+```sh
+sudo dnf install patchelf
+export JANK="$(nix build ../../jank --no-link --print-out-paths)/bin/jank"
+./run
+```
+
+A startup error mentioning `getPollyPluginInfo` and `LLVM_23.1` can mean Nix Clang loaded Fedora's LLVM instead of its matching Nix build. The launcher refreshes `target/jank-sys` automatically, preferring Jank's own Clang/LLVM while using Fedora's loader and libc for Qt. To check the actual selection after running `./run`:
+
+```sh
+ldd target/jank-sys/bin/.jank-wrapped | grep -E 'lib(LLVM|clang-cpp|c\.so)'
+```
+
+Both compiler libraries should resolve under `/nix/store`. If not, retry `env -u LD_LIBRARY_PATH -u LD_PRELOAD ./run` to rule out shell overrides.
+
 | Input | Effect |
 | --- | --- |
 | Left drag | Pan |

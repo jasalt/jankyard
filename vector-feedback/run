@@ -17,11 +17,24 @@ real=$(readlink -f "$jank")
 if [[ $real == /nix/store/* && $(pkg-config --variable=libdir Qt6Widgets) == /usr/lib64 ]]; then
   bin=$(dirname "$real")
   sys=$PWD/target/jank-sys
-  if [[ ! -x $sys/bin/jank || $(readlink "$sys/lib") != "$(dirname "$bin")/lib" ]]; then
+  # Keep Jank's Clang and LLVM together: Fedora can ship the same LLVM
+  # SONAME without the Polly symbols used by Nix libclang-cpp. Only these
+  # compiler directories precede Fedora; libc and libstdc++ stay system-first.
+  original=$(patchelf --print-rpath "$bin/.jank-wrapped")
+  IFS=: read -ra dirs <<< "$original"
+  rpath=
+  for dir in "${dirs[@]}"; do
+    if compgen -G "$dir/libLLVM*.so*" >/dev/null || compgen -G "$dir/libclang-cpp.so*" >/dev/null; then
+      rpath+="$dir:"
+    fi
+  done
+  rpath+="/usr/lib64:$original"
+  if [[ ! -x $sys/bin/jank || $(readlink "$sys/lib") != "$(dirname "$bin")/lib" ||
+        $(patchelf --print-rpath "$sys/bin/.jank-wrapped" 2>/dev/null) != "$rpath" ]]; then
     mkdir -p "$sys/bin"
     install -m755 "$bin/.jank-wrapped" "$sys/bin/.jank-wrapped"
     patchelf --set-interpreter /lib64/ld-linux-x86-64.so.2 \
-      --set-rpath "/usr/lib64:$(patchelf --print-rpath "$bin/.jank-wrapped")" "$sys/bin/.jank-wrapped"
+      --set-rpath "$rpath" "$sys/bin/.jank-wrapped"
     ln -sfn "$(dirname "$bin")/lib" "$sys/lib"
     { sed '$d' "$real"; printf 'exec %q "$@"\n' "$sys/bin/.jank-wrapped"; } > "$sys/bin/jank"
     chmod +x "$sys/bin/jank"
