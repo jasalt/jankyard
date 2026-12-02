@@ -16,12 +16,29 @@
             [glimmer.core :as ui]
             [glimmer-qt.reflect :as reflect])
   (:include "glimmer_qt/bridge.hpp" "glimmer_qt/reflect.hpp"
-            "QColor" "QFont" "QPalette" "QSizePolicy"))
+            "QBoxLayout" "QColor" "QComboBox" "QFont" "QFormLayout" "QGridLayout" "QLabel"
+            "QPalette" "QScrollArea" "QSizePolicy" "QSplitter" "QStackedWidget" "QTabBar"
+            "QTabWidget"))
 
 (defmacro ptr
   "The QWidget* of a widget map. A macro: a jank fn can't return a native pointer."
   [w]
   `(cpp/unbox (:* cpp/QWidget) (:ptr ~w)))
+
+(defmacro qobject-cast
+  "QObject pointer `p` as a pointer to Qt class `t` (a symbol), or nullptr
+  when it isn't one, as Qt's qobject_cast. jank's cpp/cast refuses downcasts
+  and can't give qobject_cast its template argument, but QVariant's value<T*>()
+  converts a QObject pointer after checking its class."
+  [t p]
+  `((cpp/dsl (~'QVariant.value (:* ~t))) (cpp/QVariant.fromValue ~p)))
+
+(defmacro layout-of
+  "The QLayout* of container QWidget* `p`; a scroll area's is its inner box's."
+  [p]
+  `(let [p# ~p
+         s# (qobject-cast ~'QScrollArea p#)]
+     (.layout (if (cpp/== s# cpp/nullptr) p# (.widget s#)))))
 
 ;; --- events ------------------------------------------------------------------
 ;; Qt keeps signal connections in memory the GC doesn't scan, so a connection
@@ -55,6 +72,57 @@
 ;; A prop is a setter (fn [widget value]) plus the value it resets to when a
 ;; render drops it, or, in a curated tag's spec, the key of one of its class's
 ;; properties as glimmer-qt.reflect names them.
+(defmacro ^:private cell-prop
+  "Dynamic property `key` of QWidget* `c` as an int, or `otherwise`."
+  [c key otherwise]
+  `(let [v# (.property ~c ~key)]
+     (if (.isValid v#) (.toInt v#) (cpp/cast cpp/int ~otherwise))))
+
+(defmacro ^:private grid-add
+  "Add QWidget* `c` to grid layout `g`, in the cell its :row and :column give."
+  [g c]
+  `(let [c# ~c]
+     (.addWidget ~g c#
+                 (cell-prop c# "_glimmer_row" 0) (cell-prop c# "_glimmer_column" 0)
+                 (cell-prop c# "_glimmer_row_span" 1) (cell-prop c# "_glimmer_column_span" 1))))
+
+;; A child's place in its container is kept on it as a dynamic property, so it
+;; applies when the child is added, and moves the child if it is in place.
+(defn- set-tab-label! [w s]
+  (let [p (ptr w)
+        label (cpp/glimmer_qt.qstr s)]
+    (.setProperty p "_glimmer_tab" (cpp/QVariant. label))
+    ;; a page sits in the tab widget's own stack
+    (let [stack (.parentWidget p)]
+      (when-not (cpp/== stack cpp/nullptr)
+        (let [t (qobject-cast QTabWidget (.parentWidget stack))]
+          (when-not (cpp/== t cpp/nullptr)
+            (let [i (.indexOf t p)]
+              (when (<= 0 i)
+                (.setTabText t i label)))))))))
+
+(defn- set-form-label! [w s]
+  (let [p (ptr w)
+        label (cpp/glimmer_qt.qstr s)]
+    (.setProperty p "_glimmer_form_label" (cpp/QVariant. label))
+    (let [parent (.parentWidget p)]
+      (when-not (cpp/== parent cpp/nullptr)
+        (let [f (qobject-cast QFormLayout (.layout parent))]
+          (when-not (cpp/== f cpp/nullptr)
+            (let [l (qobject-cast QLabel (.labelForField f p))]
+              (when-not (cpp/== l cpp/nullptr)
+                (.setText l label)))))))))
+
+(defn- set-cell! [w key v]
+  (let [p (ptr w)]
+    (.setProperty p key (cpp/QVariant. (cpp/cast cpp/int v)))
+    (let [parent (.parentWidget p)]
+      (when-not (cpp/== parent cpp/nullptr)
+        (let [g (qobject-cast QGridLayout (.layout parent))]
+          (when-not (cpp/== g cpp/nullptr)
+            (.removeWidget g p)
+            (grid-add g p)))))))
+
 (defn- set-font!
   "Font prop `key` (_glimmer_font_size or _glimmer_font_weight) to `v`, 0 when
   unset. The font is rebuilt from the requested attributes only; Qt inherits
@@ -122,18 +190,18 @@
    :font-weight [#(set-font! %1 "_glimmer_font_weight" %2) 0]
    :color [#(set-color! %1 (str %2)) ""]
    ;; where the widget goes in its container: tabs, a form, a grid
-   :tab-label [#(cpp/glimmer_qt.set_tab_label (ptr %1) (str %2)) ""]
-   :form-label [#(cpp/glimmer_qt.set_form_label (ptr %1) (str %2)) ""]
-   :row [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_row" (cpp/cast cpp/int %2)) 0]
-   :column [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_column" (cpp/cast cpp/int %2)) 0]
-   :row-span [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_row_span" (cpp/cast cpp/int %2)) 1]
-   :column-span [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_column_span" (cpp/cast cpp/int %2)) 1]})
+   :tab-label [#(set-tab-label! %1 (str %2)) ""]
+   :form-label [#(set-form-label! %1 (str %2)) ""]
+   :row [#(set-cell! %1 "_glimmer_row" %2) 0]
+   :column [#(set-cell! %1 "_glimmer_column" %2) 0]
+   :row-span [#(set-cell! %1 "_glimmer_row_span" %2) 1]
+   :column-span [#(set-cell! %1 "_glimmer_column_span" %2) 1]})
 
 (def ^:private boxes
   "The props of a container with a layout."
-  {:spacing [#(.setSpacing (cpp/glimmer_qt.any_layout (ptr %1)) (cpp/cast cpp/int %2)) 0]
+  {:spacing [#(.setSpacing (layout-of (ptr %1)) (cpp/cast cpp/int %2)) 0]
    :padding [#(let [p (cpp/cast cpp/int %2)]
-                (.setContentsMargins (cpp/glimmer_qt.any_layout (ptr %1)) p p p p))
+                (.setContentsMargins (layout-of (ptr %1)) p p p p))
              0]})
 
 (defn- entry-text!
@@ -157,9 +225,11 @@
 (defn- combo-items!
   "A combo's :items, its labels. Replacing them resets the selection."
   [w items]
-  (cpp/glimmer_qt.combo_clear (ptr w))
-  (doseq [item items]
-    (cpp/glimmer_qt.combo_add (ptr w) (str item))))
+  (let [c (qobject-cast QComboBox (ptr w))
+        block (cpp/QSignalBlocker. c)]
+    (.clear c)
+    (doseq [item items]
+      (.addItem c (cpp/glimmer_qt.qstr (str item))))))
 
 (defn- horizontal-slider []
   (let [b (reflect/new-widget "QSlider")]
@@ -174,12 +244,46 @@
 (def box-children
   "The child operations of a container whose children sit in a QBoxLayout (or
   a QScrollArea around a widget with one)."
-  {:append #(cpp/glimmer_qt.append (ptr %1) (ptr %2))
-   :remove #(cpp/glimmer_qt.remove (ptr %1) (ptr %2))
-   :replace #(cpp/glimmer_qt.replace (ptr %1) (ptr %2) (ptr %3))
+  ;; Each op unboxes its widgets before the layout-of's let: in an AOT build,
+  ;; an unbox after that let refers to a local the let declared.
+  {:append (fn [parent child]
+             (let [p (ptr parent)
+                   c (ptr child)]
+               (.addWidget (layout-of p) c)))
+   :remove (fn [parent child]
+             (let [p (ptr parent)
+                   c (ptr child)]
+               (.removeWidget (layout-of p) c)
+               (.hide c)
+               (.deleteLater c)))
+   :replace (fn [parent old new]
+              (let [p (ptr parent)
+                    o (ptr old)
+                    n (ptr new)
+                    l (qobject-cast QBoxLayout (layout-of p))
+                    i (.indexOf l o)]
+                (.removeWidget l o)
+                (.insertWidget l i n)
+                (.deleteLater o)))
    :reorder (fn [parent child sibling]
-              (cpp/glimmer_qt.reorder (ptr parent) (ptr child)
-                                      (if sibling (ptr sibling) (cpp/unsafe-cast (:* cpp/QWidget) cpp/nullptr))))})
+              (let [p (ptr parent)
+                    c (ptr child)
+                    l (qobject-cast QBoxLayout (layout-of p))
+                    ;; nil: first
+                    i (if sibling (inc (.indexOf l (ptr sibling))) 0)]
+                (.removeWidget l c)
+                (.insertWidget l (cpp/cast cpp/int i) c)))})
+
+(defn- detach!
+  "Take `child` out of `container` at once, and delete it later: reparenting
+  removes it from a splitter, a stack, tabs or a grid. The container's own
+  signals (a stack's currentChanged, ...) don't reach handlers meanwhile."
+  [container child]
+  (let [block (cpp/QSignalBlocker. (ptr container))
+        c (ptr child)]
+    (.hide c)
+    (.setParent c (cpp/glimmer_qt.holder))
+    (.deleteLater c)))
 
 (defn indexed-children
   "The child operations of a container that holds its children by position:
@@ -188,10 +292,10 @@
   up at i."
   [index insert move]
   {:append #(insert %1 %2 -1)
-   :remove #(cpp/glimmer_qt.detach (ptr %1) (ptr %2))
+   :remove detach!
    :replace (fn [parent old new]
               (let [i (index parent old)]
-                (cpp/glimmer_qt.detach (ptr parent) (ptr old))
+                (detach! parent old)
                 (insert parent new i)))
    :reorder (fn [parent child sibling]
               (let [from (index parent child)
@@ -202,9 +306,10 @@
                   (move parent child to))))})
 
 (def ^:private splitter-children
-  (indexed-children #(cpp/glimmer_qt.splitter_index (ptr %1) (ptr %2))
-                    #(cpp/glimmer_qt.splitter_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
-                    #(cpp/glimmer_qt.splitter_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))))
+  ;; inserting a child the splitter holds moves it
+  (indexed-children #(.indexOf (qobject-cast QSplitter (ptr %1)) (ptr %2))
+                    #(.insertWidget (qobject-cast QSplitter (ptr %1)) (cpp/cast cpp/int %3) (ptr %2))
+                    #(.insertWidget (qobject-cast QSplitter (ptr %1)) (cpp/cast cpp/int %3) (ptr %2))))
 
 ;; A stack's or tabs' :current-index is kept on the widget, as a dynamic
 ;; property: the page may not be there yet, and inserting or removing pages
@@ -237,32 +342,79 @@
                              (show-page! parent (or (wanted-page parent) before))))))]))
         ops))
 
+(defn- stack-insert! [parent child i]
+  (let [s (qobject-cast QStackedWidget (ptr parent))
+        block (cpp/QSignalBlocker. s)]
+    (.insertWidget s (cpp/cast cpp/int i) (ptr child))))
+
+(defn- stack-move! [parent child i]
+  (let [s (qobject-cast QStackedWidget (ptr parent))
+        block (cpp/QSignalBlocker. s)
+        c (ptr child)]
+    (.removeWidget s c)
+    (.insertWidget s (cpp/cast cpp/int i) c)))
+
 (def ^:private stack-children
   (keeping-page
-    (indexed-children #(cpp/glimmer_qt.stack_index (ptr %1) (ptr %2))
-                      #(cpp/glimmer_qt.stack_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
-                      #(cpp/glimmer_qt.stack_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3)))))
+    (indexed-children #(.indexOf (qobject-cast QStackedWidget (ptr %1)) (ptr %2))
+                      stack-insert!
+                      stack-move!)))
+
+(defn- tabs-insert!
+  "A page, labelled with its :tab-label."
+  [parent child i]
+  (let [t (qobject-cast QTabWidget (ptr parent))
+        block (cpp/QSignalBlocker. t)
+        c (ptr child)]
+    (.insertTab t (cpp/cast cpp/int i) c (.toString (.property c "_glimmer_tab")))))
+
+(defn- tabs-move!
+  "The tab bar moves the page with its tab."
+  [parent child i]
+  (let [t (qobject-cast QTabWidget (ptr parent))
+        block (cpp/QSignalBlocker. t)]
+    (.moveTab (.tabBar t) (.indexOf t (ptr child)) (cpp/cast cpp/int i))))
 
 (def ^:private tab-children
   (keeping-page
-    (indexed-children #(cpp/glimmer_qt.tabs_index (ptr %1) (ptr %2))
-                      #(cpp/glimmer_qt.tabs_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
-                      #(cpp/glimmer_qt.tabs_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3)))))
+    (indexed-children #(.indexOf (qobject-cast QTabWidget (ptr %1)) (ptr %2))
+                      tabs-insert!
+                      tabs-move!)))
+
+(defn- form-index [parent child]
+  (let [row (cpp/cast cpp/int -1)
+        role cpp/QFormLayout.LabelRole]
+    (.getWidgetPosition (qobject-cast QFormLayout (.layout (ptr parent))) (ptr child)
+                        (cpp/& row) (cpp/& role))
+    row))
+
+(defn- form-insert!
+  "A field, with its :form-label beside it."
+  [parent child i]
+  (let [c (ptr child)]
+    (.insertRow (qobject-cast QFormLayout (.layout (ptr parent))) (cpp/cast cpp/int i)
+                (.toString (.property c "_glimmer_form_label")) c)))
 
 (def ^:private form-children
-  (assoc (indexed-children #(cpp/glimmer_qt.form_index (ptr %1) (ptr %2))
-                           #(cpp/glimmer_qt.form_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
-                           #(cpp/glimmer_qt.form_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3)))
+  ;; form_take frees the row's layout items, which jank can't: cpp/delete
+  ;; frees only what cpp/new allocated
+  (assoc (indexed-children form-index
+                           form-insert!
+                           (fn [parent child i]
+                             (cpp/glimmer_qt.form_take (ptr parent) (ptr child))
+                             (form-insert! parent child i)))
          ;; a row's label goes with it
-         :remove #(cpp/glimmer_qt.form_remove (ptr %1) (ptr %2))))
+         :remove (fn [parent child]
+                   (cpp/glimmer_qt.form_take (ptr parent) (ptr child))
+                   (detach! parent child))))
 
 (def ^:private grid-children
   "Each child sits in the cell its :row and :column give, so order is moot."
-  {:append #(cpp/glimmer_qt.grid_add (ptr %1) (ptr %2))
-   :remove #(cpp/glimmer_qt.detach (ptr %1) (ptr %2))
+  {:append #(grid-add (qobject-cast QGridLayout (.layout (ptr %1))) (ptr %2))
+   :remove detach!
    :replace (fn [parent old new]
-              (cpp/glimmer_qt.detach (ptr parent) (ptr old))
-              (cpp/glimmer_qt.grid_add (ptr parent) (ptr new)))
+              (detach! parent old)
+              (grid-add (qobject-cast QGridLayout (.layout (ptr parent))) (ptr new)))
    :reorder (fn [_ _ _])})
 
 ;; tag -> spec, or a delay of one: {:ctor (fn [] boxed QWidget*),

@@ -228,18 +228,6 @@ namespace glimmer_qt
     return s;
   }
 
-  inline void combo_clear(QWidget * const w)
-  {
-    QSignalBlocker const block{ w };
-    static_cast<QComboBox *>(w)->clear();
-  }
-
-  inline void combo_add(QWidget * const w, char const * const label)
-  {
-    QSignalBlocker const block{ w };
-    static_cast<QComboBox *>(w)->addItem(qstr(label));
-  }
-
   inline QWidget *spacer()
   {
     auto * const w{ new QWidget{ holder() } };
@@ -266,42 +254,15 @@ namespace glimmer_qt
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   }
 
-  /* The layout of any container that has one, a scroll area's inside it (the
-   * one downcast the padding and spacing props need). */
+  /* The layout of any container that has one, a scroll area's inside it. */
   inline QLayout *any_layout(QWidget * const w)
   {
     if(auto * const s = qobject_cast<QScrollArea *>(w)) return any_layout(s->widget());
     return w->layout();
   }
 
-
-  inline void append(QWidget * const parent, QWidget * const child)
-  {
-    layout(parent)->addWidget(child);
-  }
-
-  inline void reorder(QWidget * const parent, QWidget * const child, QWidget * const sibling)
-  {
-    auto * const l{ layout(parent) };
-    l->removeWidget(child);
-    l->insertWidget(sibling ? l->indexOf(sibling) + 1 : 0, child);
-  }
-
-  inline void replace(QWidget * const parent, QWidget * const old, QWidget * const neu)
-  {
-    delete layout(parent)->replaceWidget(old, neu);
-    old->deleteLater();
-  }
-
-  inline void remove(QWidget * const parent, QWidget * const child)
-  {
-    layout(parent)->removeWidget(child);
-    child->hide();
-    child->deleteLater();
-  }
-
-  /* Containers that aren't a box. Each takes its children in a way of its own;
-   * glimmer-qt.widget gives every one the same four operations over these. */
+  /* Containers that aren't a box. glimmer-qt.widget gives each the same four
+   * child operations. */
 
   /* A group box whose children stack in a vertical box. */
   inline QWidget *group()
@@ -312,7 +273,7 @@ namespace glimmer_qt
   }
 
   /* A plain widget laying its children out in a grid, each in the cell its
-   * :row and :column give (set_cell). */
+   * :row and :column give. */
   inline QWidget *grid()
   {
     auto * const w{ new QWidget{ holder() } };
@@ -331,86 +292,14 @@ namespace glimmer_qt
     return w;
   }
 
-  /* Take `child` out of `container` at once, and delete it later: reparenting
-   * removes it from a splitter, a stack, tabs or a grid. The container's own
-   * signals (a stack's currentChanged, ...) don't reach handlers meanwhile. */
-  inline void detach(QWidget * const container, QWidget * const child)
-  {
-    QSignalBlocker const block{ container };
-    child->hide();
-    child->setParent(holder());
-    child->deleteLater();
-  }
-
-  inline int splitter_index(QWidget * const p, QWidget * const c)
-  {
-    return static_cast<QSplitter *>(p)->indexOf(c);
-  }
-
-  /* At index i, or last for -1. A child the splitter holds already moves there. */
-  inline void splitter_insert(QWidget * const p, QWidget * const c, int const i)
-  {
-    static_cast<QSplitter *>(p)->insertWidget(i, c);
-  }
-
-  inline int stack_index(QWidget * const p, QWidget * const c)
-  {
-    return static_cast<QStackedWidget *>(p)->indexOf(c);
-  }
-
-  inline void stack_insert(QWidget * const p, QWidget * const c, int const i)
-  {
-    QSignalBlocker const block{ p };
-    static_cast<QStackedWidget *>(p)->insertWidget(i, c);
-  }
-
-  inline void stack_move(QWidget * const p, QWidget * const c, int const i)
-  {
-    QSignalBlocker const block{ p };
-    auto * const s{ static_cast<QStackedWidget *>(p) };
-    s->removeWidget(c);
-    s->insertWidget(i, c);
-  }
-
-  inline int tabs_index(QWidget * const p, QWidget * const c)
-  {
-    return static_cast<QTabWidget *>(p)->indexOf(c);
-  }
-
-  /* A page labelled with its :tab-label. */
-  inline void tabs_insert(QWidget * const p, QWidget * const c, int const i)
-  {
-    QSignalBlocker const block{ p };
-    static_cast<QTabWidget *>(p)->insertTab(i, c, c->property("_glimmer_tab").toString());
-  }
-
-  /* The tab bar moves the page with its tab. */
-  inline void tabs_move(QWidget * const p, QWidget * const c, int const i)
-  {
-    QSignalBlocker const block{ p };
-    auto * const t{ static_cast<QTabWidget *>(p) };
-    t->tabBar()->moveTab(t->indexOf(c), i);
-  }
-
   inline QFormLayout *form_layout(QWidget * const p)
   {
     return static_cast<QFormLayout *>(p->layout());
   }
 
-  inline int form_index(QWidget * const p, QWidget * const c)
-  {
-    int row{ -1 };
-    QFormLayout::ItemRole role{};
-    form_layout(p)->getWidgetPosition(c, &row, &role);
-    return row;
-  }
-
-  inline void form_insert(QWidget * const p, QWidget * const c, int const i)
-  {
-    form_layout(p)->insertRow(i, c->property("_glimmer_form_label").toString(), c);
-  }
-
-  /* Take c's row out of the form, keeping c. The label goes. */
+  /* Take c's row out of the form, keeping c. The label goes. C++ because it
+   * frees the row's layout items: jank's cpp/delete frees only what cpp/new
+   * allocated. */
   inline void form_take(QWidget * const p, QWidget * const c)
   {
     auto const row{ form_layout(p)->takeRow(c) };
@@ -424,68 +313,6 @@ namespace glimmer_qt
       delete row.labelItem;
     }
     delete row.fieldItem;
-  }
-
-  inline void form_remove(QWidget * const p, QWidget * const c)
-  {
-    form_take(p, c);
-    detach(p, c);
-  }
-
-  inline void form_move(QWidget * const p, QWidget * const c, int const i)
-  {
-    form_take(p, c);
-    form_insert(p, c, i);
-  }
-
-  inline int cell_prop(QWidget * const w, char const * const key, int const otherwise)
-  {
-    auto const v{ w->property(key) };
-    return v.isValid() ? v.toInt() : otherwise;
-  }
-
-  inline void grid_add(QWidget * const p, QWidget * const c)
-  {
-    static_cast<QGridLayout *>(p->layout())
-      ->addWidget(c,
-                  cell_prop(c, "_glimmer_row", 0),
-                  cell_prop(c, "_glimmer_column", 0),
-                  cell_prop(c, "_glimmer_row_span", 1),
-                  cell_prop(c, "_glimmer_column_span", 1));
-  }
-
-  /* A child's place in its container, kept on it as a dynamic property, so
-   * it applies when the child is added and moves it if it is in place. */
-  inline void set_tab_label(QWidget * const w, char const * const s)
-  {
-    w->setProperty("_glimmer_tab", qstr(s));
-    /* a page sits in the tab widget's own stack */
-    auto * const stack{ w->parentWidget() };
-    if(auto * const t = stack ? qobject_cast<QTabWidget *>(stack->parentWidget()) : nullptr)
-    {
-      if(auto const i{ t->indexOf(w) }; i >= 0) t->setTabText(i, qstr(s));
-    }
-  }
-
-  inline void set_form_label(QWidget * const w, char const * const s)
-  {
-    w->setProperty("_glimmer_form_label", qstr(s));
-    auto * const p{ w->parentWidget() };
-    if(auto * const f = p ? qobject_cast<QFormLayout *>(p->layout()) : nullptr)
-    {
-      if(auto * const label = qobject_cast<QLabel *>(f->labelForField(w))) label->setText(qstr(s));
-    }
-  }
-
-  inline void set_cell(QWidget * const w, char const * const key, int const v)
-  {
-    w->setProperty(key, v);
-    auto * const p{ w->parentWidget() };
-    if(auto * const g = p ? qobject_cast<QGridLayout *>(p->layout()) : nullptr)
-    {
-      g->removeWidget(w);
-      grid_add(p, w);
-    }
   }
 
   /* Run job `job` (glimmer-qt.core/run-job!) on the GUI thread after delay_ms.

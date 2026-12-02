@@ -41,7 +41,7 @@ C++ is what jank can't express directly:
   be constructed by name,
 - the generic signal receiver,
 - catching jank exceptions before they unwind through Qt's event loop,
-- the containers' layout operations and combo items, which need a downcast.
+- taking a row out of a form, which frees Qt's layout items.
 
 Everything else is jank, so all widget behaviour can be redefined at a REPL.
 
@@ -234,9 +234,12 @@ As of this jank version:
 
 - A jank fn can't take or return a native pointer, so widgets are maps around a
   `cpp/box`, and `ptr` is a macro that unboxes in place.
-- `cpp/unsafe-cast` refuses downcasts (`QWidget*` to `QLabel*`), and static
-  members can't be called through an instance. Use `(cpp/QCoreApplication.quit)`
-  for the latter. Downcasts live in `bridge.hpp`.
+- `cpp/cast` and `cpp/unsafe-cast` refuse downcasts (`QWidget*` to
+  `QLabel*`), and jank can't give `qobject_cast` its template argument. A
+  member template can take one, though: `qobject-cast` in `widget.jank` is
+  `QVariant::value<T *>()` on `QVariant::fromValue(p)`, which checks the class
+  as `qobject_cast` does. Static members can't be called through an instance:
+  use `(cpp/QCoreApplication.quit)`.
 - `cpp/cast` refuses `int` → enum (`QFont::Weight`) and a scoped enum →
   `int`. `cpp/unsafe-cast` does both.
 - AOT compiles each module separately, so C++ shared between namespaces goes in
@@ -244,11 +247,15 @@ As of this jank version:
 - Qt keeps signal lambdas and queued work in memory the GC doesn't scan, so
   they hold ids, not jank objects (see Behaviour). C++ reaches jank through a
   var looked up per call (`glimmer_qt::call_var`).
-- Downcasts (`qobject_cast`) and `QString`'s `!=` don't resolve from jank (see
-  `../docs/upstream-issues`). Writing properties by name through
-  `QMetaProperty` needs neither, which is one reason the tags are reflective.
+- `QString`'s `!=` doesn't resolve from jank (see `../docs/upstream-issues`).
   A `QSignalBlocker` in a `let` works: its destructor runs at the end of the
   `let`.
+- In an AOT build, an unbox after a `let` that holds another unbox can refer to
+  a local the `let` declared, and the C++ doesn't compile. Unbox each widget
+  first, in the fn's outermost `let`.
+- `cpp/delete` frees only what `cpp/new` allocated (with `GC_free`), so
+  memory Qt allocated, like the layout items `QFormLayout::takeRow` returns, is
+  freed in C++.
 - C++ can't be redefined at the REPL: a second `cpp/raw` with the same
   function is a clang redefinition error, so a REPL-defined helper gets a new
   name per version. A `cpp/raw` and the first form using it must be evaluated
