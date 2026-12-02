@@ -15,6 +15,7 @@ done
 jank=$(command -v "${JANK:-jank}") || { echo 'Set JANK to a jank executable' >&2; exit 1; }
 real=$(readlink -f "$jank")
 if [[ $real == /nix/store/* && $(pkg-config --variable=libdir Qt6Widgets) == /usr/lib64 ]]; then
+  command -v patchelf >/dev/null || { echo 'Nix Jank with Fedora Qt requires patchelf. Install it with: sudo dnf install patchelf' >&2; exit 1; }
   bin=$(dirname "$real")
   sys=$PWD/target/jank-sys
   # Keep Jank's Clang and LLVM together: Fedora can ship the same LLVM
