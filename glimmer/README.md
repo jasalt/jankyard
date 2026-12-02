@@ -87,7 +87,12 @@ jank is Clojure on a C++ host. These are the differences from the jolt version
   `:listen!` entry).
 - **`@` on reactive cells** works as upstream does it: the namespace rebinds
   `clojure.core/deref`, `reset!` and `swap!` with `alter-var-root`. jank looks up
-  `clojure.core` vars at call time, under JIT and AOT alike.
+  `clojure.core` vars at call time, under JIT and AOT alike. Every `@` in the
+  process then pays for the check, the reconciler's own included. Measured on
+  2026-12-02 under the JIT: 41 ns a call against 6 ns for jank's own `deref`.
+  A re-render of 1000 keyed rows on the mock backend does 7016 derefs and takes
+  51 to 54 ms, so the rebinding costs it about 0.25 ms, 0.5%: not worth giving
+  the reconciler a deref of its own.
 - **`(deref promise ms fallback)`** is not implemented in jank's core yet (it
   returns nil). glimmer's `deref` replaces it process-wide, so it implements the
   timeout arity itself: a promise or future is polled until realized.
