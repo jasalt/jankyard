@@ -21,4 +21,4 @@ node web/test.mjs /path/to/chromium
 
 The build embeds Emscripten’s single-file module and static motif in `index.html`. The parity test runs the same built module in Node, changes camera mid-trail, forces collection and checks all 432 coefficients against host `feedback.model`. The Chromium test opens the committed page via `file://` with SwiftShader and checks real rendering, pause, tail and reset. Neither test requires a dev server.
 
-[Previous kernel timings](wasm/performance.md) describe the retired C simulator, **not** this version. Runtime investigations: [memory64](wasm/memory64.md), [collector roots](wasm/collector/README.md), [direct AOT arities](wasm/integration/README.md).
+Runtime investigations: [memory64](wasm/memory64.md), [collector roots](wasm/collector/README.md), [direct AOT arities](wasm/integration/README.md).
