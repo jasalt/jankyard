@@ -2,6 +2,10 @@
 
 Native Jank reimplementation of [jasalt/vector-feedback](https://github.com/jasalt/vector-feedback/tree/a3df1a8191746cacb7b913f4a3b74d6f41f40dca), using the sibling [Slipstream port](../slipstream). Each 60 Hz simulation tick inserts a fresh rectangle and crosshair and projects every surviving frame through the current camera. Changing the camera bends the existing trail rather than replacing it with powers of a single transform.
 
+**[Live WASM demo](https://jank-emscripten-vector-feedback.pages.dev/)**
+
+Adapted to Jank from [earlier Jolt experiment](https://github.com/jasalt/vector-feedback).
+
 ## Run
 
 **Fedora:** If `./run` reports `Qt6Widgets development files required`, install the development package and `pkg-config` in the same environment where you run the demo (host, toolbox, or VM). The Qt runtime alone does not provide `Qt6Widgets.pc`.
