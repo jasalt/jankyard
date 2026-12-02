@@ -63,6 +63,10 @@ QT_QPA_PLATFORM=offscreen ./run --frames 48 --capture /tmp/feedback.ppm
 
 `--frames N` renders exactly N fixed simulation steps instead of using wall time. `--capture` writes the final image in binary PPM format. The tests exercise the Jank model and check that actual offscreen rendering produces a growing trail (Python 3 required for the image check).
 
+## Offline website
+
+Open **[`web/index.html`](web/index.html)** directly in a modern browser. It is a self-contained, offline Wasm/Canvas implementation with the same controls and Slipstream-generated motif; no server or npm installation is needed. The Wasm module implements the numerical simulation; Jank and Slipstream run at build time, not in the browser. See [`web/README.md`](web/README.md) for the Emscripten/Zig investigation, scope and browser tests.
+
 ## FPS and benchmarking
 
 The HUD counts **distinct frames painted by Qt** over wall-clock intervals of at least 0.5 s. `--` means there is not yet a sample. This is application paint FPS, not compositor scanout or the fixed 60 Hz simulation rate. The interactive loop sleeps only for the unused part of its 16.7 ms frame budget.

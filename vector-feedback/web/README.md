@@ -1,0 +1,47 @@
+# Offline Wasm web demo
+
+Open **`index.html` directly in a modern browser**. No server, network access, npm, COOP/COEP headers, installation, fonts or external assets are needed. The committed page contains HTML, CSS, JavaScript, the Slipstream-generated motif and embedded Wasm. Its only external inputs are the pointer, keyboard and system font. A static host works too (`python3 -m http.server` from this directory), but is optional.
+
+## Run / test
+
+From `jankyard/vector-feedback`:
+
+```sh
+# Rebuild after changing the Jank model/motif or C simulation.
+JANK=/path/to/jank CLANG=/path/to/clang web/build
+
+node web/parity.mjs                 # Node >= 22
+node web/test.mjs /path/to/chromium # real headless rendering and controls
+```
+
+`web/build` uses host Jank, the sibling Slipstream source and a `clang` with wasm32 support. It re-emits `web/index.html` with fresh assets; the generated page should be committed. With Nix Jank on Fedora, use its store path rather than a `target/jank-sys` wrapper: there is no Qt here, and the wrapper is for native builds only. `assets.jsonl` and `witness.json` remain under `target/web`.
+
+The browser test checked a real non-empty canvas, pause, tail resizing and reset. The HUD reports requestAnimationFrame/render frequency over wall-clock intervals, not the fixed 60 Hz simulation. Hidden tabs reset the measurement and timing baseline; `dt` is clamped to 100 ms to prevent catch-up spirals. On the measured headless Chromium run it reported 60.0 FPS. This is not a universal performance guarantee.
+
+## What runs in the browser
+
+* **Jank and Slipstream run at build time**, producing the same source contour samples used by Qt and a parity witness from `feedback.model`. They do not run in the browser.
+* `web/model.c` is a freestanding wasm32 counterpart to the small numerical simulation: camera parameters, input transitions and a packed `78 * 9` matrix history. Its three constants match `feedback.model`. The exported operations are `reset`, `control`, `advance`, `matrices`, `seconds`, `depth` and `isPaused`.
+* JavaScript maps Slipstream's line segments through those matrices, clips segments at the projective horizon, and strokes them on a DPR-aware Canvas 2D surface. Pointer/keyboard behavior matches the Qt desktop version. No shadow DOM or COEP-dependent memory is used.
+
+## Toolchain investigation and recommendation
+
+**Use bare wasm32 for this demo, not a browser build of the Jank runtime.** The module is roughly **2 KiB**, has no allocator, no WASI imports and only imports JavaScript `sin` and `cos`. The geometry loop stays in JavaScript, while the entire history is read with one shared typed-array view per frame. This is a deliberately scoped web implementation, not a claim that arbitrary Jank AOT programs now target Wasm.
+
+The native AOT probe was performed with local Jank 0.1-alpha (`15a4be957`):
+
+```sh
+jank --target-dir /tmp/feedback-aot --module-path src \
+  --output-target cpp compile-module feedback.model
+```
+
+This generated C++, but its host LLVM and libjank cannot simply be linked into Wasm. `jank::runtime::detail::is_tagged_small_real` casts a `void *` to `u64` with `std::bit_cast` (oref.hpp). The same probe with Clang `--target=wasm32` fails because the sizes are **4 versus 8 bytes**. Jank's NaN-boxed representation is 64-bit; wasm32 needs a runtime representation change, not just compiler flags.
+
+| Approach | Assessment |
+| --- | --- |
+| **Emscripten** | Good for a self-contained C/C++ simulation and Canvas API if desired. For **Jank AOT**, it must supply target-compatible libjank, Boehm GC, C++ dependencies and CppInterop support. The reported Emscripten experiment built libraries but was unusable; wasm64/BDWGC was the blocker. Qt would additionally need its own Wasm Qt 6 build, not Fedora's native Qt. |
+| **Zig `c++` wasm target** | A convenient cross compiler and sysroot, not a Jank compatibility layer. It does not repair 64-bit NaN boxing or provide BDWGC/WasmGC. A Zig build would need the same target runtime and dependency work as Emscripten, plus browser APIs/WASI packaging. |
+| **Bare Clang + wasm-ld, chosen here** | Smallest viable path for this fixed simulation. No WASI, pthreads, exceptions, GC or external runtime. The HTML embeds the finished module, avoiding fetch/CORS and MIME issues under `file://`. Jank remains authoritative through generated assets and parity tests. |
+| **Future native-Jank WasmGC route** | Potential upstream replacement, but not an available implementation here. It requires separating or replacing BDWGC and solving the 64-bit object representation (or a supported wasm64 target) throughout Jank. The Slack discussion confirms this remains exploration. Cpptrace can be optional or updated; it was not the primary blocker in this assessment. |
+
+The Jolt original could ship Chez as its browser runtime. Reusing that route would not demonstrate a working Jank-to-Wasm port. This design instead keeps the browser artifact tiny, testable and immediately usable while honestly limiting the Jank boundary to asset generation.
