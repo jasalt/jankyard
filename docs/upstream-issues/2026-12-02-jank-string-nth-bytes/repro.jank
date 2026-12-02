@@ -1,0 +1,13 @@
+;; count and nth on a string work on UTF-8 bytes, while seq yields characters.
+;; This file is ASCII only: "cafe" with an e acute comes from C++ as UTF-8.
+(ns repro)
+
+(cpp/raw "inline char const *cafe() { return \"caf\\xc3\\xa9\"; }")
+(def cafe (str (cpp/cafe)))
+
+(doseq [form ['(count cafe)
+              '(count (seq cafe))
+              '(mapv int (seq cafe))
+              '(mapv (fn [i] (int (nth cafe i))) (range (count cafe)))
+              '(= (nth cafe 3) (last (seq cafe)))]]
+  (println (pr-str form) "=>" (pr-str (eval form))))
