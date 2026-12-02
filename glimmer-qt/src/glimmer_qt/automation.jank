@@ -3,7 +3,7 @@
   found by their :id prop, and clicks and typing go through Qt's own signals.
   Call these on the GUI thread, e.g. from :on-ready or glimmer-qt.core/later!."
   (:require [glimmer-qt.core :as qt])
-  (:include "glimmer_qt/bridge.hpp"))
+  (:include "glimmer_qt/automation.hpp" "glimmer_qt/reflect.hpp"))
 
 (defmacro ^:private root
   "The running window's QWidget*."
@@ -60,6 +60,20 @@
   [id]
   (with-widget [w id] [(cpp/glimmer_qt.expands w true) (cpp/glimmer_qt.expands w false)]))
 (defn child-count [id] (with-widget [w id] (cpp/glimmer_qt.children_of w)))
+(defn property
+  "Q_PROPERTY `qt-name` (e.g. \"value\") of a widget: an enum's as its key
+  names, nil when it has no such property."
+  [id qt-name]
+  (with-widget [w id] (cpp/glimmer_qt.read_prop w (str qt-name))))
+(defn set-property!
+  "Set Q_PROPERTY `qt-name` of a widget to an integer or a string, as a user
+  would: its change signals fire."
+  [id qt-name v]
+  (with-widget [w id]
+    (acted! (if (integer? v)
+              (cpp/glimmer_qt.user_write_int w (str qt-name) (cpp/cast cpp/long v))
+              (cpp/glimmer_qt.user_write_str w (str qt-name) (str v)))
+            id (str "a widget with a writable " qt-name))))
 
 (defn screenshot!
   "Save the running window as an image at `path` (PNG for a .png path).

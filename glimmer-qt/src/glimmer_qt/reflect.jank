@@ -1,0 +1,102 @@
+(ns glimmer-qt.reflect
+  "Widget classes as tags, their Q_PROPERTYs as props and their signals as
+  events, read from Qt's meta-object system instead of written per widget.
+  Requiring this namespace resolves :qt/ClassName tags:
+
+    [:qt/QSpinBox {:maximum 90 :value 25 :suffix \" min\"
+                   :on-value-changed #(reset! minutes %)}]
+    [:qt/QSlider {:orientation :horizontal :maximum 10}]
+    [:qt/QDateEdit {:calendar-popup true :date \"2026-12-02\"}]
+
+  A prop is a writable property's name in kebab case. Booleans, numbers and
+  strings pass as they are; an enum takes a keyword (:horizontal for
+  Qt::Horizontal), flags a set of them; a date, time or URL a string. A
+  dropped prop goes back to the class's default. An event is :on- and a
+  signal's name, its handler getting the signal's arguments: numbers,
+  booleans and strings as they are, anything else as its string. The tags
+  also take the props every glimmer-qt tag does (:id, :style, :hexpand, ...).
+  Leaf widgets only: a :qt/ tag holds no children. reflect.hpp lists the
+  classes."
+  (:require [clojure.string :as str]
+            [glimmer-qt.widget :as w])
+  (:include "glimmer_qt/reflect.hpp"))
+
+(defmacro ^:private qwidget
+  "The QWidget* in box `b`."
+  [b]
+  `(cpp/unbox (:* cpp/QWidget) ~b))
+
+(defn kebab
+  "A Qt name in kebab case: \"valueChanged\" -> \"value-changed\"."
+  [s]
+  (let [out (apply str (map (fn [c]
+                              (let [c (str c) lower (str/lower-case c)]
+                                (if (= c lower) c (str "-" lower))))
+                            s))]
+    (if (str/starts-with? out "-") (subs out 1) out)))
+
+(defn- pascal
+  "An enum key from a kebab keyword's name: \"align-v-center\" -> \"AlignVCenter\"."
+  [s]
+  (apply str (map #(if (seq %) (str (str/upper-case (subs % 0 1)) (subs % 1)) %)
+                  (str/split s #"-"))))
+
+(defn- enum-keys
+  "An enum or flags prop value as Qt's key names: a keyword, a collection of
+  them for flags, or a string as it is (the defaults read back)."
+  [v]
+  (cond (keyword? v) (pascal (name v))
+        (coll? v) (str/join "|" (map enum-keys v))
+        :else (str v)))
+
+(defn- write!
+  "Set property `qt-name`, of kind `kind` (see glimmer_qt::prop_kind), to `v`."
+  [w qt-name kind v]
+  (let [ok (case kind
+             "bool" (cpp/glimmer_qt.write_bool (w/ptr w) qt-name (boolean v))
+             "int" (cpp/glimmer_qt.write_int (w/ptr w) qt-name (cpp/cast cpp/long (long v)))
+             "real" (cpp/glimmer_qt.write_real (w/ptr w) qt-name (cpp/cast cpp/double (double v)))
+             ("enum" "flags") (cpp/glimmer_qt.write_str (w/ptr w) qt-name (enum-keys v))
+             (cpp/glimmer_qt.write_str (w/ptr w) qt-name (str v)))]
+    (when-not ok
+      (throw (ex-info (str "glimmer-qt: " (:tag w) " can't set " qt-name " to " (pr-str v))
+                      {:tag (:tag w) :property qt-name :value v})))))
+
+(defn- new-widget
+  "A boxed new widget of class `class-name`, or nil for a class Qt can't name."
+  [class-name]
+  (let [p (cpp/glimmer_qt.create_class class-name)]
+    (if (cpp/== p cpp/nullptr) nil (cpp/box p))))
+
+(defn spec-for
+  "The widget spec (see glimmer-qt.widget/register!) for Qt class `class-name`,
+  or nil when it isn't one reflect.hpp lists. A throwaway instance gives each
+  property's default."
+  [class-name]
+  (when-let [proto (new-widget class-name)]
+    (try
+      (let [props (into {}
+                        (for [i (range (cpp/glimmer_qt.prop_count (qwidget proto)))
+                              :let [kind (cpp/glimmer_qt.prop_kind (qwidget proto) i)]
+                              :when (not= "other" kind)
+                              :let [qt-name (cpp/glimmer_qt.prop_name (qwidget proto) i)]]
+                          [(keyword (kebab qt-name))
+                           [(fn [w v] (write! w qt-name kind v))
+                            (cpp/glimmer_qt.read_prop (qwidget proto) qt-name)]]))
+            events (into {}
+                         (for [i (range (cpp/glimmer_qt.method_count (qwidget proto)))
+                               :let [signal (cpp/glimmer_qt.signal_name (qwidget proto) i)]
+                               :when signal]
+                           [(keyword (str "on-" (kebab signal)))
+                            (fn [w k]
+                              (when-not (cpp/glimmer_qt.connect_signal
+                                         (w/ptr w) (cpp/cast cpp/long (:wid w)) signal (name k))
+                                (throw (ex-info (str "glimmer-qt: can't connect " signal)
+                                                {:tag (:tag w) :signal signal}))))]))]
+        {:ctor #(new-widget class-name)
+         :props (merge props w/common)
+         :events events})
+      (finally
+        (cpp/glimmer_qt.discard (qwidget proto))))))
+
+(w/register-namespace! "qt" (fn [tag] (spec-for (name tag))))

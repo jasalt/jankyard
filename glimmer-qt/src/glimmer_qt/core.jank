@@ -11,32 +11,62 @@
       (ui/run my-root :title \"my app\" :width 400 :height 300))
 
   Options for run: :title, :width, :height, :on-ready (a thunk run on the GUI
-  thread once the window shows) and :auto-quit-ms (quit after that many
-  milliseconds, for smoke tests). The app quits when its window closes."
+  thread once the window shows), :auto-quit-ms (quit after that many
+  milliseconds, for smoke tests) and :on-error (see callback-failed!). The app
+  quits when its window closes."
   (:require [glimmer.backend :as b]
             [glimmer-qt.widget :as w])
   (:include "glimmer_qt/bridge.hpp"))
 
 (defonce ^{:doc "The running app's window widget, or nil."} window (atom nil))
 
-;; Work posted to the GUI thread, kept here until it runs: Qt holds the closure in
-;; memory the GC doesn't scan. The window is the work's Qt context, so closing it
-;; cancels what is still queued; only then are these roots dropped.
-(defonce ^:private pending (atom #{}))
+;; Work posted to the GUI thread, by id until it runs: what Qt queues holds only
+;; the id (Qt's memory isn't scanned by the GC). The window is the work's Qt
+;; context, so closing it cancels what is still queued; the run then drops it.
+(defonce ^:private pending (atom {}))
+(defonce ^:private last-job (atom 0))
+
+(defn run-job!
+  "Run the posted work `id`, once. Called from Qt on the GUI thread."
+  [id]
+  (when-let [work (get @pending id)]
+    (swap! pending dissoc id)
+    (work)))
 
 (defn- post! [delay-ms work]
   (let [win @window
-        job (atom nil)]
+        id (swap! last-job inc)]
     (when-not win
       (throw (ex-info "glimmer-qt: no running app to schedule work on" {})))
-    (reset! job (fn []
-                  (swap! pending disj @job)
-                  (work)))
-    (swap! pending conj @job)
-    (when-not (cpp/glimmer_qt.post (cpp/cast cpp/long (:generation win)) @job (cpp/cast cpp/int delay-ms))
-      (swap! pending disj @job)
+    (swap! pending assoc id work)
+    (when-not (cpp/glimmer_qt.post (cpp/cast cpp/long (:generation win)) (cpp/cast cpp/long id)
+                                   (cpp/cast cpp/int delay-ms))
+      (swap! pending dissoc id)
       (throw (ex-info "glimmer-qt: window closed before scheduling" {})))
     nil))
+
+(defn callback-failed!
+  "Called from Qt when a callback (an event handler, or work run with later!)
+  throws. `kind` is \"value\" for a thrown jank value (`value`), \"error\"
+  for a jank runtime error and \"exception\" for a C++ exception; `message`
+  describes it. With an :on-error option the run calls it with the thrown
+  value, or an ex-info with the message, and keeps running: at the REPL a
+  mistake in a handler shouldn't end the session. Without one the run ends and
+  rethrows it. Returns whether :on-error took it."
+  [value kind message]
+  (if-let [f (:on-error @window)]
+    (do (f (if (= "value" kind)
+             value
+             (ex-info message {:glimmer-qt/kind (keyword kind)})))
+        true)
+    false))
+
+(defn print-error
+  "An :on-error that prints the exception and keeps the app running."
+  [e]
+  (println "glimmer-qt: callback threw" (or (ex-message e) (pr-str e)))
+  (when-let [data (not-empty (ex-data e))]
+    (println "  data:" (pr-str data))))
 
 (defn later!
   "Run zero-arg `work` on the GUI thread after `delay-ms`. A zero delay is safe
@@ -65,7 +95,8 @@
     (try
       ((:mount! lifecycle) win :window)
       (.show (w/ptr win))
-      (reset! window (assoc win :generation (cpp/glimmer_qt.enable_posts (w/ptr win))))
+      (reset! window (assoc win :generation (cpp/glimmer_qt.enable_posts (w/ptr win))
+                            :on-error (:on-error opts)))
       (when on-ready (later! on-ready))
       (when auto-quit-ms (later! auto-quit-ms quit!))
       (reset! b/loop-running? true)
@@ -81,7 +112,7 @@
           ((:unmount! lifecycle))
           (finally
             (cpp/glimmer_qt.destroy_window (w/ptr win))
-            (reset! pending #{})))))))
+            (reset! pending {})))))))
 
 (def backend
   {:name :qt-widgets

@@ -7,6 +7,7 @@
             [glimmer-qt.core :as qt]
             [glimmer-qt.widget :as w]
             [glimmer-qt.automation :as a]
+            [glimmer-qt.reflect]
             [glimmer-qt.counter :as counter]
             [glimmer-qt.hello :as hello]
             [glimmer-qt.todo :as todo])
@@ -29,12 +30,13 @@
     (qt/later! (fn [] (step) (swap! ran inc) (steps! more ran)))
     (qt/later! qt/quit!)))
 
-(defn- app! [title root steps & {:keys [backstop-ms] :or {backstop-ms 10000}}]
+(defn- app! [title root steps & {:keys [backstop-ms on-error] :or {backstop-ms 10000}}]
   (println title)
   (let [ran (atom 0)]
     (ui/run root :title title :width 400 :height 300
             ;; should a step never come back
             :auto-quit-ms backstop-ms
+            :on-error on-error
             :on-ready #(steps! steps ran))
     (check (str title ": every step ran before the backstop") (count steps) @ran)))
 
@@ -197,6 +199,80 @@
                       (catch cpp/std.exception _ :std-exception))]
       (check (str label " in a handler ends the run and is rethrown") expected caught)))
 
+  ;; With :on-error the same three kinds reach it, and the run goes on
+  (let [errors (atom []) clicked (atom 0)
+        handlers [#(throw (ex-info "boom" {:from :handler}))
+                  #(cpp/cast cpp/int (str "one"))
+                  #(+ 1 "one")]]
+    (app! "on-error" (fn [] [:vbox {}
+                             (for [i (range 3)]
+                               [:button {:key i :id (str "fail-" i) :label "fail"
+                                         :on-click (nth handlers i)}])
+                             [:button {:id "ok" :label "ok" :on-click #(swap! clicked inc)}]])
+          [#(a/click! "fail-0")
+           #(a/click! "fail-1")
+           #(a/click! "fail-2")
+           #(a/click! "ok")
+           #(check "the run outlives failing handlers" 1 @clicked)
+           #(check "each failure reaches :on-error"
+                   [{:from :handler} {:glimmer-qt/kind :error} {:glimmer-qt/kind :exception}]
+                   (mapv ex-data @errors))]
+          :on-error #(swap! errors conj %)))
+
+  ;; Qt's connections hold widget ids; deleting a widget forgets its handlers
+  (let [shown? (r/atom true) clicks (atom 0) before (atom nil)]
+    (app! "dispatch" (fn [] [:vbox {}
+                             [:button {:id "keep" :label "keep" :on-click #(swap! clicks inc)}]
+                             (when @shown?
+                               [:vbox {:id "rows"}
+                                (for [i (range 5)]
+                                  [:button {:key i :id (str "row-" i) :label "row"
+                                            :on-click #(swap! clicks inc)}])])])
+          [#(reset! before (w/live-count))
+           #(do (cpp/GC_gcollect) (a/click! "row-3"))
+           #(check "a handler fires after a collection" 1 @clicks)
+           #(reset! shown? false)
+           ;; deleteLater runs on a later loop iteration
+           #(do)
+           #(check "removing a container forgets its children's handlers"
+                   (- @before 5) (w/live-count))
+           #(a/click! "keep")
+           #(check "the others still fire" 2 @clicks)]))
+
+  ;; :qt/ tags: class, props and signals from Qt's meta-objects
+  (let [minutes (r/atom 25) changes (atom []) suffix? (r/atom true) vertical? (r/atom false)]
+    (app! "reflect" (fn [] [:vbox {}
+                            [:qt/QSpinBox (cond-> {:id "spin" :maximum 90 :value @minutes
+                                                   :on-value-changed #(do (swap! changes conj %)
+                                                                          (reset! minutes %))}
+                                            @suffix? (assoc :suffix " min"))]
+                            [:qt/QSlider {:id "slider" :maximum 10 :value 3
+                                          :orientation (if @vertical? :vertical :horizontal)}]
+                            [:qt/QDateEdit {:id "date" :date "2026-12-02" :calendar-popup true}]
+                            [:label {:id "echo" :label (str @minutes)}]])
+          [#(check "props by name" [25 " min" 90] [(a/property "spin" "value") (a/property "spin" "suffix")
+                                                  (a/property "spin" "maximum")])
+           #(check "an enum by keyword" "Horizontal" (a/property "slider" "orientation"))
+           #(check "a date by string" "2026-12-02" (a/property "date" "date"))
+           #(a/set-property! "spin" "value" 40)
+           #(check "a signal by name, with its argument" [[40] "40"] [@changes (a/text "echo")])
+           #(reset! minutes 10)
+           #(check "a render sets the value" 10 (a/property "spin" "value"))
+           #(check "without re-entering the handler" [40] @changes)
+           #(reset! vertical? true)
+           #(check "an enum prop changes" "Vertical" (a/property "slider" "orientation"))
+           #(reset! suffix? false)
+           #(check "a dropped prop goes back to the default" "" (a/property "spin" "suffix"))
+           #(check "an unknown class throws" "glimmer-qt: unknown tag :qt/QBogus"
+                   (try (w/create! :qt/QBogus {}) nil
+                        (catch cpp/jank.runtime.object_ref e (ex-message e))))
+           #(check "an unknown property throws" "glimmer-qt: :qt/QSpinBox has no prop :bogus"
+                   (try (w/create! :qt/QSpinBox {:bogus 1}) nil
+                        (catch cpp/jank.runtime.object_ref e (ex-message e))))
+           #(check "a value that won't convert throws" true
+                   (try (w/create! :qt/QDateEdit {:date "not a date"}) false
+                        (catch cpp/jank.runtime.object_ref _ true)))]))
+
   (println "scheduling")
   ;; The first run quits at once, leaving its 500 ms backstop timer queued.
   (ui/run (fn [] [:label {:label "first"}]) :auto-quit-ms 500 :on-ready qt/quit!)
@@ -207,7 +283,7 @@
     (ui/run (fn [] [:label]) :on-ready #(do (reset! old @qt/window) (qt/quit!)))
     (ui/run (fn [] [:label]) :on-ready
             #(do (check "an old generation cannot post to the new window" false
-                        (cpp/glimmer_qt.post (cpp/cast cpp/long (:generation @old)) qt/quit! 0))
+                        (cpp/glimmer_qt.post (cpp/cast cpp/long (:generation @old)) (cpp/cast cpp/long 0) 0))
                  (qt/quit!))))
   (check "scheduling with no app running throws" true
          (try (qt/later! #(do)) false

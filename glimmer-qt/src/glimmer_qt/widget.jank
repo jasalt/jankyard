@@ -1,7 +1,8 @@
 (ns glimmer-qt.widget
   "Qt Widgets for glimmer, driven through jank's C++ interop. A widget is a map
-  {:tag :ptr :handlers}: :ptr boxes the QWidget*, :handlers keeps the jank fns
-  Qt's signal connections call, so the GC sees them while Qt holds them.
+  {:tag :ptr :wid :handlers :connected}: :ptr boxes the QWidget*, :wid is the id
+  its signal connections dispatch by, :handlers holds the latest render's :on-*
+  fns and :connected the events wired so far.
 
   Event signatures match glimmer-gtk and glimmer-qt: :on-click and :on-activate
   take no arguments, :on-change receives the new text (entry) or value (slider),
@@ -16,10 +17,44 @@
   [w]
   `(cpp/unbox (:* cpp/QWidget) (:ptr ~w)))
 
+;; --- events ------------------------------------------------------------------
+;; Qt keeps signal connections in memory the GC doesn't scan, so a connection
+;; holds no jank object: only its widget's id and event name, with which it
+;; calls dispatch! (see glimmer_qt::dispatch). The handlers of each widget with
+;; a connection are kept here until Qt deletes the widget, which calls forget!.
+(defonce ^:private live (atom {}))
+(defonce ^:private last-wid (atom 0))
+
+(defn dispatch!
+  "Run the handler the latest render gave widget `wid` for `event` (its name,
+  e.g. \"on-click\") with `args`. Called from Qt; a widget Qt has deleted is
+  ignored."
+  [wid event args]
+  (when-let [handlers (get @live wid)]
+    (when-let [h (get @handlers (keyword event))]
+      (apply h args))))
+
+(defn forget!
+  "Drop widget `wid`'s handlers. Called from Qt when it deletes the widget."
+  [wid]
+  (swap! live dissoc wid)
+  nil)
+
+(defn live-count
+  "How many widgets have connected events, for tests."
+  []
+  (count @live))
+
+(defmacro ^:private on
+  "An :events entry for a bridge connector (fn [QWidget* wid event-name])."
+  [connector]
+  `(fn [w# k#] (~connector (ptr w#) (cpp/cast cpp/long (:wid w#)) (name k#))))
+
 ;; --- props -------------------------------------------------------------------
 ;; Each prop is a setter (fn [widget value]) plus the value it resets to when
 ;; a render drops it.
-(def ^:private common
+(def common
+  "The props every tag takes."
   {:id [#(.setObjectName (ptr %1) (cpp/glimmer_qt.qstr %2)) ""]
    :tooltip [#(.setToolTip (ptr %1) (cpp/glimmer_qt.qstr %2)) ""]
    :sensitive [#(.setEnabled (ptr %1) (boolean %2)) true]
@@ -52,16 +87,18 @@
 (defonce ^:private registry (atom {}))
 
 (defn register!
-  "Add or replace the spec for `tag`: {:ctor (fn [] boxed QWidget*) :props {k [setter
-  default]} :events {:on-x (fn [widget f])} :container? bool}, where a setter is
-  (fn [widget value]) and `ptr` gives a widget's QWidget*. An event's fn connects
-  the Qt signal to `f` once, at creation. Props whose setters interact, like a
-  range and the value it clamps, can be listed in :together: they are applied
-  after the others, in that order, and all of them whenever one changes.
-  Children are added, moved and removed through the widget's layout, so a
-  :container? widget must have a QBoxLayout (or be a QScrollArea around a
-  widget with one). The registry is open, so an app
-  can add widgets of its own."
+  "Add or replace the spec for `tag`: {:ctor (fn [] boxed QWidget*) :props {k
+  [setter default]} :events {:on-x (fn [widget event])} :container? bool},
+  where a setter is (fn [widget value]) and `ptr` gives a widget's QWidget*.
+  An event's fn connects the Qt signal, once, the first time a render gives the
+  event a handler: to C++ that calls glimmer_qt::dispatch with (:wid widget),
+  (name event) and the signal's arguments, boxed. Props whose setters
+  interact, like a range and the value it clamps, can be listed in :together:
+  they are applied after the others, in that order, and all of them whenever
+  one changes. Children are added, moved and removed through the widget's
+  layout, so a :container? widget must have a QBoxLayout (or be a QScrollArea
+  around a widget with one). The registry is open, so an app can add widgets
+  of its own."
   [tag spec]
   (swap! registry assoc tag spec)
   tag)
@@ -75,20 +112,20 @@
 (register! :button {:ctor #(cpp/box (cpp/glimmer_qt.button))
                     :props (merge common text
                                   {:highlighted [#(cpp/glimmer_qt.set_default (ptr %1) (boolean %2)) false]})
-                    :events {:on-click #(cpp/glimmer_qt.on_clicked (ptr %1) %2)}})
+                    :events {:on-click (on cpp/glimmer_qt.on_clicked)}})
 (register! :entry {:ctor #(cpp/box (cpp/glimmer_qt.entry))
                    :props (merge common
                                  {:text [#(cpp/glimmer_qt.set_text (ptr %1) (str %2)) ""]
                                   :placeholder [#(cpp/glimmer_qt.set_placeholder (ptr %1) (str %2)) ""]})
-                   :events {:on-change #(cpp/glimmer_qt.on_text (ptr %1) %2)
-                            :on-activate #(cpp/glimmer_qt.on_return (ptr %1) %2)}})
+                   :events {:on-change (on cpp/glimmer_qt.on_text)
+                            :on-activate (on cpp/glimmer_qt.on_return)}})
 (register! :check {:ctor #(cpp/box (cpp/glimmer_qt.check))
                    :props (merge common text
                                  {:checked [#(cpp/glimmer_qt.set_checked (ptr %1) (boolean %2)) false]})
-                   :events {:on-toggle #(cpp/glimmer_qt.on_toggled (ptr %1) %2)}})
+                   :events {:on-toggle (on cpp/glimmer_qt.on_toggled)}})
 (register! :slider {:ctor #(cpp/box (cpp/glimmer_qt.slider)) :props ranged
                     :together [:min :max :value]
-                    :events {:on-change #(cpp/glimmer_qt.on_value (ptr %1) %2)}})
+                    :events {:on-change (on cpp/glimmer_qt.on_value)}})
 (register! :progress {:ctor #(cpp/box (cpp/glimmer_qt.progress)) :props ranged
                       :together [:min :max :value]})
 (register! :spacer {:ctor #(cpp/box (cpp/glimmer_qt.spacer)) :props common})
@@ -102,10 +139,28 @@
                                   :selected [#(cpp/glimmer_qt.combo_select (ptr %1) (cpp/cast cpp/int %2)) -1]})
                    ;; replacing the items resets the selection
                    :together [:items :selected]
-                   :events {:on-select #(cpp/glimmer_qt.on_activated (ptr %1) %2)}})
+                   :events {:on-select (on cpp/glimmer_qt.on_activated)}})
+
+;; tag namespace -> (fn [tag] spec or nil), for tags made on demand (:qt/QSpinBox)
+(defonce ^:private resolvers (atom {}))
+
+(defn register-namespace!
+  "Resolve the tags in namespace `ns-name` (a string) with (resolve tag), which
+  returns a spec as register! takes, or nil for no such tag. A tag is resolved
+  on its first use and then registered."
+  [ns-name resolve]
+  (swap! resolvers assoc ns-name resolve)
+  ns-name)
+
+(defn- resolve-tag [tag]
+  (when-let [resolve (when-let [n (namespace tag)] (get @resolvers n))]
+    (when-let [spec (resolve tag)]
+      (register! tag spec)
+      spec)))
 
 (defn- spec! [tag]
   (or (get @registry tag)
+      (resolve-tag tag)
       (throw (ex-info (str "glimmer-qt: unknown tag " tag) {:tag tag}))))
 
 (defn- check-keys!
@@ -119,41 +174,49 @@
         (when-not (contains? setters k)
           (throw (ex-info (str "glimmer-qt: " tag " has no prop " k) {:tag tag :prop k})))))))
 
+(defn- connect!
+  "Connect event `k` of `w` unless it is already. The first connection
+  registers the widget's handlers for dispatch! until Qt deletes it."
+  [w spec k]
+  (when-not (contains? @(:connected w) k)
+    (when (empty? @(:connected w))
+      (swap! live assoc (:wid w) (:handlers w))
+      (cpp/glimmer_qt.track (ptr w) (cpp/cast cpp/long (:wid w))))
+    ((get (:events spec) k) w k)
+    (swap! (:connected w) conj k)))
+
 (defn- set-props!
   "Apply `props` to `w`: run each prop's setter, and point each :on-* event at
-  its new handler (nil disconnects nothing, it just does nothing)."
+  its new handler, connecting the event the first time it has one (nil
+  disconnects nothing, it just does nothing)."
   [tag w props]
   (check-keys! tag props)
-  (let [{setters :props together :together} (spec! tag)
+  (let [{setters :props together :together :as spec} (spec! tag)
         grouped (set together)]
     (doseq [[k v] (concat (remove #(grouped (key %)) props)
                           (keep #(find props %) together))]
       (if (ui/handler-key? k)
-        (swap! (:handlers w) assoc k v)
+        (do (swap! (:handlers w) assoc k v)
+            (when v (connect! w spec k)))
         ((first (get setters k)) w v)))))
 
 ;; --- the backend contract -----------------------------------------------------
 (defn create!
-  "Construct the widget for `tag` and apply `props`. Every event the tag has is
-  connected once, to a dispatcher that calls the handler the latest render
-  gave, so a handler may appear, change or go away on any render."
+  "Construct the widget for `tag` and apply `props`. An event is connected once,
+  the first time a render gives it a handler, to a dispatch that calls the
+  handler the latest render gave, so a handler may appear, change or go away on
+  any render."
   [tag props]
   ;; before allocating, so invalid hiccup costs no native widget
   (check-keys! tag props)
-  (let [{:keys [ctor events]} (spec! tag)
-        handlers (atom {})
-        ;; kept on the widget: Qt holds them in memory the GC doesn't scan
-        dispatchers (into {} (for [k (keys events)]
-                               [k (fn [& args]
-                                    (when-let [h (get @handlers k)]
-                                      (apply h args)))]))
-        w {:tag tag :ptr (ctor) :handlers handlers :dispatchers dispatchers}
+  (let [{:keys [ctor]} (spec! tag)
+        w {:tag tag :ptr (ctor) :wid (swap! last-wid inc)
+           :handlers (atom {}) :connected (atom #{})}
         done? (volatile! false)]
     ;; finally, not catch: a setter can throw jank runtime errors (error_ref)
-    ;; as well as thrown values (object_ref)
+    ;; as well as thrown values (object_ref). Deleting the widget also drops
+    ;; any handlers it registered (forget!).
     (try
-      (doseq [[k connect!] events]
-        (connect! w (get dispatchers k)))
       (set-props! tag w props)
       (vreset! done? true)
       w

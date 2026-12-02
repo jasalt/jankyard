@@ -1,10 +1,16 @@
 #pragma once
 
 /* The C++ half of glimmer-qt: what jank can't say directly. Plain (non-GC) `new`
- * for Qt-owned objects, lambdas for signal connections, and catching jank
- * exceptions before they unwind through Qt's event loop. Everything else is
- * called from jank. Included by glimmer-qt.widget and glimmer-qt.core; jank's
- * prelude (object_ref, make_box, ...) is already in scope. */
+ * for Qt-owned objects, lambdas for signal connections, catching jank
+ * exceptions before they unwind through Qt's event loop, and the downcasts the
+ * typed setters need. Everything else is called from jank. Included by
+ * glimmer-qt.widget and glimmer-qt.core; jank's prelude (object_ref, make_box,
+ * ...) is already in scope.
+ *
+ * Qt keeps lambdas and queued work in memory the GC doesn't scan, so none of
+ * them holds a jank object: they hold a widget's or a job's id, and reach jank
+ * through a var looked up when they run (call_var). A REPL redefinition of that
+ * var takes effect at once. */
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -24,6 +30,8 @@
 #include <exception>
 #include <iostream>
 #include <mutex>
+#include <stdexcept>
+#include <string>
 
 namespace glimmer_qt
 {
@@ -61,8 +69,41 @@ namespace glimmer_qt
     return h;
   }
 
+  /* Call the fn in var ns/name. Looked up on every call: C++ holds no jank object
+   * the GC can't see, and a REPL redefinition of the var takes effect at once. */
+  template <typename... Args>
+  object_ref call_var(char const * const ns, char const * const name, Args const... args)
+  {
+    auto const v{ jank::runtime::__rt_ctx->find_var(ns, name) };
+    if(!v.is_some())
+    {
+      throw std::runtime_error{ std::string{ "glimmer-qt: no var " } + ns + "/" + name };
+    }
+    return v->deref().call(args...);
+  }
+
+  /* Offer a callback's exception to the running app's :on-error
+   * (glimmer-qt.core/callback-failed!): true when it took it. */
+  inline bool handled(object_ref const value, char const * const kind, std::string const &what)
+  {
+    try
+    {
+      return jank::runtime::truthy(call_var("glimmer-qt.core",
+                                            "callback-failed!",
+                                            value,
+                                            jank::runtime::make_box(kind),
+                                            jank::runtime::make_box(what.c_str())));
+    }
+    catch(...)
+    {
+      std::cerr << "glimmer-qt: :on-error threw" << std::endl;
+      return false;
+    }
+  }
+
   /* Run a callback from Qt. Nothing may unwind through Qt's event loop: an
-   * exception, jank value or jank runtime error alike, ends the loop instead. */
+   * exception, jank value or jank runtime error alike goes to the app's
+   * :on-error, and without one ends the loop instead. */
   template <typename F>
   void guard(F &&f)
   {
@@ -72,6 +113,9 @@ namespace glimmer_qt
     }
     catch(...)
     {
+      auto const thrown{ std::current_exception() };
+      object_ref value{ jank::runtime::jank_nil };
+      char const *kind{ "unknown" };
       std::string what{ "unknown exception" };
       try
       {
@@ -79,24 +123,57 @@ namespace glimmer_qt
       }
       catch(object_ref const &e)
       {
-        if(!pending_exception()) pending_value() = e;
+        value = e;
+        kind = "value";
         what = jank::runtime::to_code_string(e).c_str();
       }
       catch(jank::error_ref const &e)
       {
+        kind = "error";
         what = e->message.c_str();
       }
       catch(std::exception const &e)
       {
+        kind = "exception";
         what = e.what();
       }
       catch(...)
       {
       }
-      if(!pending_exception()) pending_exception() = std::current_exception();
+      if(handled(value, kind, what))
+      {
+        return;
+      }
+      if(!pending_exception())
+      {
+        pending_value() = value;
+        pending_exception() = thrown;
+      }
       std::cerr << "glimmer-qt: callback threw " << what << std::endl;
       app()->exit(1);
     }
+  }
+
+  /* Run the handler widget `wid` has for `event` (glimmer-qt.widget/dispatch!)
+   * with the signal's arguments, boxed. */
+  template <typename... Args>
+  void dispatch(long long const wid, std::string const &event, Args const... args)
+  {
+    using namespace jank::runtime;
+    call_var("glimmer-qt.widget",
+             "dispatch!",
+             make_box(wid),
+             make_box(event.c_str()),
+             make_box<obj::persistent_vector>(detail::native_persistent_vector{ args... }));
+  }
+
+  /* Tell glimmer-qt.widget/forget! when Qt deletes widget `wid`. Qt deletes a
+   * container's children with it, so this covers a whole removed subtree. */
+  inline void track(QWidget * const w, long long const wid)
+  {
+    QObject::connect(w, &QObject::destroyed, [wid] {
+      guard([&] { call_var("glimmer-qt.widget", "forget!", jank::runtime::make_box(wid)); });
+    });
   }
 
   /* Rethrow what a callback threw during the loop, if anything. */
@@ -328,155 +405,61 @@ namespace glimmer_qt
     child->deleteLater();
   }
 
-  inline void on_clicked(QWidget * const w, object_ref const f)
+  /* Each connects one signal of `w` to `event` of widget `wid`: the lambda holds
+   * no jank object (see dispatch). */
+  inline void on_clicked(QWidget * const w, long long const wid, char const * const event)
   {
-    QObject::connect(static_cast<QAbstractButton *>(w), &QAbstractButton::clicked,
-                     [f] { guard([&] { f.call(); }); });
+    QObject::connect(static_cast<QAbstractButton *>(w),
+                     &QAbstractButton::clicked,
+                     [wid, e = std::string{ event }] { guard([&] { dispatch(wid, e); }); });
   }
 
-  inline void on_toggled(QWidget * const w, object_ref const f)
+  inline void on_toggled(QWidget * const w, long long const wid, char const * const event)
   {
-    QObject::connect(static_cast<QAbstractButton *>(w), &QAbstractButton::toggled,
-                     [f](bool const v) { guard([&] { f.call(jank::runtime::make_box(v)); }); });
+    QObject::connect(static_cast<QAbstractButton *>(w),
+                     &QAbstractButton::toggled,
+                     [wid, e = std::string{ event }](bool const v) {
+                       guard([&] { dispatch(wid, e, jank::runtime::make_box(v)); });
+                     });
   }
 
-  inline void on_text(QWidget * const w, object_ref const f)
+  inline void on_text(QWidget * const w, long long const wid, char const * const event)
   {
-    QObject::connect(static_cast<QLineEdit *>(w), &QLineEdit::textChanged,
-                     [f](QString const &s) { guard([&] { f.call(str(s)); }); });
+    QObject::connect(static_cast<QLineEdit *>(w),
+                     &QLineEdit::textChanged,
+                     [wid, e = std::string{ event }](QString const &s) {
+                       guard([&] { dispatch(wid, e, str(s)); });
+                     });
   }
 
-  inline void on_return(QWidget * const w, object_ref const f)
+  inline void on_return(QWidget * const w, long long const wid, char const * const event)
   {
-    QObject::connect(static_cast<QLineEdit *>(w), &QLineEdit::returnPressed,
-                     [f] { guard([&] { f.call(); }); });
+    QObject::connect(static_cast<QLineEdit *>(w),
+                     &QLineEdit::returnPressed,
+                     [wid, e = std::string{ event }] { guard([&] { dispatch(wid, e); }); });
   }
 
   /* activated: a user's choice only, not a programmatic change */
-  inline void on_activated(QWidget * const w, object_ref const f)
+  inline void on_activated(QWidget * const w, long long const wid, char const * const event)
   {
-    QObject::connect(static_cast<QComboBox *>(w), &QComboBox::activated,
-                     [f](int const i) { guard([&] { f.call(jank::runtime::make_box(i)); }); });
+    QObject::connect(static_cast<QComboBox *>(w),
+                     &QComboBox::activated,
+                     [wid, e = std::string{ event }](int const i) {
+                       guard([&] { dispatch(wid, e, jank::runtime::make_box(i)); });
+                     });
   }
 
-  inline void on_value(QWidget * const w, object_ref const f)
+  inline void on_value(QWidget * const w, long long const wid, char const * const event)
   {
-    QObject::connect(static_cast<QSlider *>(w), &QSlider::valueChanged,
-                     [f](int const v) { guard([&] { f.call(jank::runtime::make_box(v)); }); });
+    QObject::connect(static_cast<QSlider *>(w),
+                     &QSlider::valueChanged,
+                     [wid, e = std::string{ event }](int const v) {
+                       guard([&] { dispatch(wid, e, jank::runtime::make_box(v)); });
+                     });
   }
 
-  /* Automation, for smoke tests: find by objectName (the :id prop) and act as a
-   * user would, so the change goes through the same signals. */
-  inline QWidget *find(QWidget * const root, char const * const id)
-  {
-    return root->findChild<QWidget *>(qstr(id));
-  }
-
-  /* Each action returns false when w is not the kind of widget it acts on. */
-  inline bool click(QWidget * const w)
-  {
-    auto * const b{ qobject_cast<QAbstractButton *>(w) };
-    if(b) b->click();
-    return b;
-  }
-
-  inline bool type(QWidget * const w, char const * const s)
-  {
-    auto * const e{ qobject_cast<QLineEdit *>(w) };
-    if(e) e->setText(qstr(s));
-    return e;
-  }
-
-  inline bool choose(QWidget * const w, int const index)
-  {
-    auto * const c{ qobject_cast<QComboBox *>(w) };
-    if(c && index >= 0 && index < c->count())
-    {
-      c->setCurrentIndex(index);
-      emit c->activated(index);
-      return true;
-    }
-    return false;
-  }
-
-  inline bool press_return(QWidget * const w)
-  {
-    auto * const e{ qobject_cast<QLineEdit *>(w) };
-    if(e) emit e->returnPressed();
-    return e;
-  }
-
-  inline object_ref text_of(QWidget * const w)
-  {
-    if(auto * const x = qobject_cast<QLabel *>(w)) return str(x->text());
-    if(auto * const x = qobject_cast<QAbstractButton *>(w)) return str(x->text());
-    if(auto * const x = qobject_cast<QLineEdit *>(w)) return str(x->text());
-    if(auto * const x = qobject_cast<QComboBox *>(w)) return str(x->currentText());
-    return jank::runtime::jank_nil;
-  }
-
-  inline int cursor_of(QWidget * const w)
-  {
-    auto * const e{ qobject_cast<QLineEdit *>(w) };
-    return e ? e->cursorPosition() : -1;
-  }
-
-  inline void set_cursor(QWidget * const w, int const position)
-  {
-    if(auto * const e = qobject_cast<QLineEdit *>(w)) e->setCursorPosition(position);
-  }
-
-  /* Insert at the cursor, as typing does. */
-  inline bool insert(QWidget * const w, char const * const s)
-  {
-    auto * const e{ qobject_cast<QLineEdit *>(w) };
-    if(e) e->insert(qstr(s));
-    return e;
-  }
-
-  inline object_ref value_of(QWidget * const w)
-  {
-    if(auto * const x = qobject_cast<QAbstractSlider *>(w)) return jank::runtime::make_box(x->value());
-    if(auto * const x = qobject_cast<QProgressBar *>(w)) return jank::runtime::make_box(x->value());
-    if(auto * const x = qobject_cast<QComboBox *>(w)) return jank::runtime::make_box(x->currentIndex());
-    return jank::runtime::jank_nil;
-  }
-
-  inline bool expands(QWidget * const w, bool const horizontal)
-  {
-    auto const p{ w->sizePolicy() };
-    return (horizontal ? p.horizontalPolicy() : p.verticalPolicy()) == QSizePolicy::Expanding;
-  }
-
-  inline object_ref style_of(QWidget * const w)
-  {
-    return str(w->styleSheet());
-  }
-
-  inline object_ref font_of(QWidget * const w)
-  {
-    return str(w->font().toString());
-  }
-
-  inline int unattached_count()
-  {
-    return holder()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly).size();
-  }
-
-  /* Save what w shows as an image file (the format by its extension). */
-  inline bool grab(QWidget * const w, char const * const path)
-  {
-    return w->grab().save(qstr(path));
-  }
-
-  inline int children_of(QWidget * const w)
-  {
-    auto * const l{ layout(w) };
-    return l ? l->count() : 0;
-  }
-
-  /* Run f on the GUI thread after delay_ms. `context` owns the work: deleting it
-   * cancels whatever has not run yet. */
+  /* Run job `job` (glimmer-qt.core/run-job!) on the GUI thread after delay_ms.
+   * The window owns the work: deleting it cancels whatever has not run yet. */
   inline std::mutex post_mutex;
   inline QWidget *post_window{};
   inline long long post_generation{};
@@ -494,14 +477,16 @@ namespace glimmer_qt
     post_window = nullptr;
   }
 
-  inline bool post(long long generation, object_ref f, int delay_ms)
+  inline bool post(long long const generation, long long const job, int const delay_ms)
   {
     std::lock_guard lock{post_mutex};
     if(!post_window || generation != post_generation) return false;
-    auto job = [f] { guard([&] { f.call(); }); };
+    auto task = [job] {
+      guard([&] { call_var("glimmer-qt.core", "run-job!", jank::runtime::make_box(job)); });
+    };
     if(delay_ms == 0)
-      return QMetaObject::invokeMethod(post_window, job, Qt::QueuedConnection);
-    QTimer::singleShot(delay_ms, post_window, job);
+      return QMetaObject::invokeMethod(post_window, task, Qt::QueuedConnection);
+    QTimer::singleShot(delay_ms, post_window, task);
     return true;
   }
 }
