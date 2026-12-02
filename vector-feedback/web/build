@@ -12,7 +12,7 @@ from pathlib import Path
 out = Path('target/web')
 motif, witness = map(json.loads, (out/'assets.jsonl').read_text().splitlines())
 (out/'witness.json').write_text(json.dumps(witness))
-page = Path('web/page.html.in').read_text().replace('__MOTIF__',json.dumps(motif)).replace('__WASM__',base64.b64encode((out/'model.wasm').read_bytes()).decode())
+page = Path('web/page.html.in').read_text().replace('__WEBGL__',Path('web/webgl.js').read_text()).replace('__MOTIF__',json.dumps(motif)).replace('__WASM__',base64.b64encode((out/'model.wasm').read_bytes()).decode())
 Path('web/index.html').write_text(page)
 PY
 printf 'Built web/index.html (%s bytes)\n' "$(wc -c < web/index.html)"

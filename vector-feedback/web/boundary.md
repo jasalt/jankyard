@@ -11,6 +11,7 @@ The Jank web page is a **static site with Jank at build time**:
 | `feedback.motif` + `slipstream.core` | Host Jank during `web/build` | Creates the same vector contour samples as the native app; the browser needs no Slughorn runtime. |
 | `feedback.model` | Host Jank for native rendering and parity witnesses | Owns camera controls, timing and numerical history semantics. |
 | `web/model.c` | Browser Wasm | Small freestanding numerical mirror of the Jank model, validated against Jank-generated history. |
+| `webgl.js` + GLSL (optional `#webgl`) | Browser JS and graphics pipeline | Reads the same Wasm history; WebGL projects and clips line primitives from host-generated contours. No target libjank is involved. |
 | `page.html.in` JavaScript | Browser | Browser events, DPR sizing, projective line projection/clipping, Canvas API calls and real FPS measurement. |
 | HTML/CSS/UI strings | Static artifact | No Jank DOM or Glimmer web backend exists here. |
 

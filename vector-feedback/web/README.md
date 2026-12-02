@@ -2,6 +2,8 @@
 
 Open **`index.html` directly in a modern browser**. No server, network access, npm, COOP/COEP headers, installation, fonts or external assets are needed. The committed page contains HTML, CSS, JavaScript, the Slipstream-generated motif and embedded Wasm. Its only external inputs are the pointer, keyboard and system font. A static host works too (`python3 -m http.server` from this directory), but is optional.
 
+**Opt-in WebGL:** open `index.html#webgl` (reload if adding the fragment to an open page). `webgl.js`, inlined at build time, uploads the Jank-generated contours once and projects them in a vertex shader using the same Wasm history. It draws additive one-pixel lines, not the Canvas renderer’s variable-width strokes or Jolt’s distance fields. Canvas remains the default and is used if no WebGL context is available. Neither renderer executes Jank in the browser.
+
 For the runtime split and future Jank-first design constraints, see [boundary.md](boundary.md). For measured host/Wasm experiments and rejected alternatives, see [wasm/performance.md](wasm/performance.md).
 
 ## Run / test
@@ -13,7 +15,8 @@ From `jankyard/vector-feedback`:
 JANK=/path/to/jank CLANG=/path/to/clang web/build
 
 node web/parity.mjs                 # Node >= 22
-node web/test.mjs /path/to/chromium # real headless rendering and controls
+node web/test.mjs /path/to/chromium # Canvas rendering and controls
+node web/test.mjs /path/to/chromium webgl # requires Chromium with SwiftShader
 ```
 
 `web/build` uses host Jank, the sibling Slipstream source and a `clang` with wasm32 support. It re-emits `web/index.html` with fresh assets; the generated page should be committed. With Nix Jank on Fedora, use its store path rather than a `target/jank-sys` wrapper: there is no Qt here, and the wrapper is for native builds only. `assets.jsonl` and `witness.json` remain under `target/web`.
@@ -38,6 +41,17 @@ jank --target-dir /tmp/feedback-aot --module-path src \
 ```
 
 This generated C++, but its host LLVM and libjank cannot simply be linked into Wasm. `jank::runtime::detail::is_tagged_small_real` casts a `void *` to `u64` with `std::bit_cast` (oref.hpp). The same probe with Clang `--target=wasm32` fails because the sizes are **4 versus 8 bytes**. Jank's NaN-boxed representation is 64-bit; wasm32 needs a runtime representation change, not just compiler flags.
+
+The emitted `feedback/model.cpp` calls runtime functions such as `jank_ns_intern_c` and builds `jank_var`, `jank_vec` and closures. AOT removes the need to compile *this module* in the browser, not the need to load it into a target runtime. To isolate the first ABI failure without mixing native C++ headers into the target sysroot, reproduce the operation from `compiler+runtime/include/cpp/jank/runtime/oref.hpp` with Clang’s freestanding bit-cast intrinsic:
+
+```sh
+for target in wasm32 wasm64; do
+  echo 'unsigned long long bits(void *p){return __builtin_bit_cast(unsigned long long,p);}' |
+    clang++ --target="$target" -std=c++20 -x c++ -fsyntax-only -
+done
+```
+
+With Clang 21.1.8 the wasm32 compilation fails (`4 vs 8 bytes`); wasm64 accepts **only this width check**. Zero-extending a 32-bit pointer is not a fix: `oref` also stores inline doubles and high-bit pointer/integer tags in that slot, and its collector must recognize tagged heap roots. For wasm32 a possible port is a 64-bit **value word** independent of pointer width, with corresponding changes to codegen, the runtime ABI and GC scanning. For wasm64 the next milestone would be a target runtime that allocates, retains and collects tagged objects and loads an AOT module in a memory64-capable engine. Neither milestone requires WebGL. Neither `emcc` nor `zig` was installed for this probe; these are ABI conclusions, not failed full SDK builds.
 
 | Approach | Assessment |
 | --- | --- |

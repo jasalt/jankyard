@@ -14,14 +14,62 @@ button {font:inherit;cursor:pointer} #error {color:salmon}
 <button data-action="1">Pause / Space</button><button data-action="2">Reset / R</button>
 <button data-action="4">−</button><button data-action="3">+</button><output id="depth"></output><span id="error" role="alert"></span></footer>
 <script>
+// Upload the host-Jank contours once. Draw one line list per history matrix.
+function makeGLRenderer(gl, contours) {
+  function shader(type, source) {
+    const sh=gl.createShader(type);
+    gl.shaderSource(sh,source); gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  const program=gl.createProgram();
+  gl.attachShader(program,shader(gl.VERTEX_SHADER,`attribute vec2 point;
+    uniform mat3 camera; uniform vec2 scale;
+    void main() {
+      vec3 p=camera*vec3(point,1.0);
+      // z <= w clips the segment against the same w >= 1e-5 near plane as Canvas.
+      gl_Position=vec4(scale*p.xy,2e-5-p.z,p.z);
+    }`));
+  gl.attachShader(program,shader(gl.FRAGMENT_SHADER,`precision mediump float;
+    uniform vec3 tint; void main() { gl_FragColor=vec4(tint,1.0); }`));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const vertices=[];
+  for(const path of contours) for(let i=1;i<path.length;i++) vertices.push(...path[i-1],...path[i]);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
+  const point=gl.getAttribLocation(program,'point');
+  gl.enableVertexAttribArray(point); gl.vertexAttribPointer(point,2,gl.FLOAT,false,0,0);
+  const uniform=name=>gl.getUniformLocation(program,name);
+  const scale=uniform('scale'), camera=uniform('camera'), tint=uniform('tint');
+  gl.clearColor(2/255,3/255,6/255,1); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
+  const matrix=new Float32Array(9);
+  return {
+    clear(w,h,s) {
+      gl.viewport(0,0,w,h); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform2f(scale,2*s/w,2*s/h);
+    },
+    trail(history,base,r,g,b) {
+      // WebGL uniforms are column-major; the model stores rows.
+      for(let i=0;i<3;i++) for(let j=0;j<3;j++) matrix[3*i+j]=history[base+3*j+i];
+      gl.uniformMatrix3fv(camera,false,matrix); gl.uniform3f(tint,r/255,g/255,b/255);
+      gl.drawArrays(gl.LINES,0,vertices.length/2);
+    }
+  };
+}
+
 (async () => {
   const bytes = Uint8Array.from(atob('AGFzbQEAAAABHAZgAXwBfGAAAGADf3x8AGABfAF/YAABf2AAAXwCFQIDZW52A2NvcwAAA2VudgNzaW4AAAMJCAECAwQEBQQEBAUBcAEBAQUDAQACBggBfwFBgIAECwdXCQZtZW1vcnkCAAVyZXNldAACB2NvbnRyb2wAAwdhZHZhbmNlAAQGb3JpZ2luAAUIbWF0cmljZXMABgdzZWNvbmRzAAcFZGVwdGgACAhpc1BhdXNlZAAJCtwQCK8BAEEAQgA3A4iAhIAAQQBC/NPGl93JmMA/NwOAgISAAEEAQuH10fD6qLj3PzcDkICEgABBAEKas+bMmbPmzD83A5iAhIAAQQBC+v2p48vupMQ/NwOggISAAEEAQvzTxpfdyZjAv383A6iAhIAAQQBCADcDsICEgABBAEIANwO4gISAAEEAQTA2AsyAhIAAQQBBADYCwICEgABBAEEANgLEgISAAEEAQQA2AsiAhIAAC5sGAAJAAkACQAJAAkACQAJAAkAgAEF/ag4IAAECAgMEBQYHC0EAQQAoAsSAhIAARTYCxICEgAAPC0EAQgA3A4iAhIAAQQBC/NPGl93JmMA/NwOAgISAAEEAQuH10fD6qLj3PzcDkICEgABBAEKas+bMmbPmzD83A5iAhIAAQQBC+v2p48vupMQ/NwOggISAAEEAQvzTxpfdyZjAv383A6iAhIAAQQBCADcDsICEgABBAEIANwO4gISAAEEAQTA2AsyAhIAAQQBBADYCwICEgABBAEEANgLEgISAAEEAQQA2AsiAhIAADwtBAEEIRAAAAAAAgFNAQQAoAsyAhIAAQQpBdiAAQQNGG2oiALciAiACRAAAAAAAgFNAZBv8AiAAQQhIGyIANgLMgISAAEEAKALIgISAACAATA0EQQAgADYCyICEgAAPC0EARDMzMzMzM8O/RDMzMzMzM8M/IAFEuB6F61G4vj+iQQArA4CAhIAAoCIBIAFEMzMzMzMzwz9kGyABRDMzMzMzM8O/Yxs5A4CAhIAAQQBEMzMzMzMzw79EMzMzMzMzwz8gAkS4HoXrUbi+P6JBACsDiICEgACgIgIgAkQzMzMzMzPDP2QbIAJEMzMzMzMzw79jGzkDiICEgAAPC0EARGZmZmZmZta/RGZmZmZmZtY/IAFEMzMzMzMz0z+iQQArA6CAhIAAoCIBIAFEZmZmZmZm1j9kGyABRGZmZmZmZta/Yxs5A6CAhIAAQQBEZmZmZmZm1r9EZmZmZmZm1j8gAkQzMzMzMzPTv6JBACsDqICEgACgIgIgAkRmZmZmZmbWP2QbIAJEZmZmZmZm1r9jGzkDqICEgAAPC0EARDMzMzMzM9O/RDMzMzMzM9M/IAFEMzMzMzMz0z+iQQArA5iAhIAAoCICIAJEMzMzMzMz0z9kGyACRDMzMzMzM9O/Yxs5A5iAhIAADwtBAESamZmZmZnpP0RI4XoUrkfxPyACRPyp8dJNYoA/okEAKwOQgISAAKAiAiACREjhehSuR/E/ZBsgAkSamZmZmZnpP2MbOQOQgISAAAsL0ggJDHwBfwF8CH8BfAF/AXwBfwN8AkBBACgCxICEgABFDQBBACgCyICEgAAPC0EARAAAAAAAAAAARJqZmZmZmbk/IAAgAESamZmZmZm5P2QbIABEAAAAAAAAAABjG0EAKwO4gISAAKAiADkDuICEgAACQCAARBEREREREZE/Y0UNAEEAKALIgISAAA8LQQArA5iAhIAAEICAgIAAIQFBACsDmICEgAAQgYCAgAAhAkEAKwOggISAABCAgICAACEDQQArA6CAhIAAEIGAgIAAIQRBACsDqICEgAAQgICAgAAhBUEAKwOogISAABCBgICAACEGAkBBACsDuICEgAAiB0QRERERERGRP2YNAEEAKALIgISAAA8LQQArA5CAhIAAIgggAiAEoiAGoiABIAWioKIgAyAGokQAAAAAAAAEQKMiAEEAKwOIgISAACIJoqAhCiACIAiiIAOiIAREAAAAAAAABMCjIgsgCaKgIQwgCCABIASiIAaiIAIgBaKhoiAAQQArA4CAhIAAIgKioCEEIAEgCKIgA6IgCyACoqAhAUEAKALMgISAACENQQArA7CAhIAAIQ5BACgCyICEgAAhD0EAKALAgISAACEQA0ACQCAPIA1ODQBBACAPQQFqIg82AsiAhIAACyAQQX9qQc0AIBAbIhBByABsIhFBkIGEgABqQoCAgICAgID4PzcDACARQYiBhIAAakIANwMAIBFBgIGEgABqQgA3AwAgEUH4gISAAGpCADcDACARQfCAhIAAakKAgICAgICA+D83AwAgEUHogISAAGpCADcDACARQeCAhIAAakIANwMAIBFB2ICEgABqQgA3AwAgEUHQgISAAGpCgICAgICAgPg/NwMAAkAgD0ECSA0AIBBBAWohEiAPQX9qIRMDQCASQbJ/aiASIBJBzQBKG0HIAGwiEUGQgYSAAGoiFCAUKwMAIgMgCyARQeCAhIAAaiIUKwMAIgaiIAAgEUH4gISAAGoiFSsDACIFoqCgOQMAIBFBiIGEgABqIhYgFisDACIIIAsgEUHYgISAAGoiFisDACIXoiAAIBFB8ICEgABqIhgrAwAiGaKgoDkDACARQYCBhIAAaiIaIBorAwAiGyALIBFB0ICEgABqIhorAwAiHKIgACARQeiAhIAAaiIRKwMAIh2ioKA5AwAgFSAJIAOiIAwgBqIgCiAFoqCgOQMAIBggCSAIoiAMIBeiIAogGaKgoDkDACARIAkgG6IgDCAcoiAKIB2ioKA5AwAgFCACIAOiIAEgBqIgBCAFoqCgOQMAIBYgAiAIoiABIBeiIAQgGaKgoDkDACAaIAIgG6IgASAcoiAEIB2ioKA5AwAgEkEBaiESIBNBf2oiEw0ACwsgDkQRERERERGRP6AhDiAHRBEREREREZG/oCIHRBEREREREZE/Zg0AC0EAIA45A7CAhIAAQQAgBzkDuICEgABBACAQNgLAgISAACAPCwsAQQAoAsCAhIAACwgAQdCAhIAACwsAQQArA7CAhIAACwsAQQAoAsyAhIAACwsAQQAoAsSAhIAACw=='), c=>c.charCodeAt(0));
   const {instance} = await WebAssembly.instantiate(bytes, {env:{cos:Math.cos,sin:Math.sin}});
   const m=instance.exports, contours=[[[-1.1799999475479126, -0.6800000071525574], [1.1799999475479126, -0.6800000071525574], [1.1799997091293335, 0.6800000071525574], [-1.1799999475479126, 0.6800000071525574], [-1.1799999475479126, -0.6800000071525574]], [[-0.11999999731779099, 0.0], [0.11999999731779099, 0.0]], [[0.0, -0.11999999731779099], [0.0, 0.11999999731779099]]];
   m.reset();
   const history=new Float64Array(m.memory.buffer,m.matrices(),78*9);
-  const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d',{alpha:false});
-  if (!ctx) throw Error('Canvas 2D unavailable');
+  const canvas=document.querySelector('canvas');
+  const gl=location.hash==='#webgl' && canvas.getContext('webgl',{alpha:false});
+  const gpu=gl && makeGLRenderer(gl,contours);
+  const ctx=!gpu && canvas.getContext('2d',{alpha:false});
+  if (!ctx && !gpu) throw Error('Canvas unavailable');
+  canvas.dataset.renderer=gpu?'webgl':'canvas2d';
   const status=document.querySelector('#status'), depth=document.querySelector('#depth');
   let previous=null, sample=null, samples=0, fps='--', drag=null;
   function action(id,dx=0,dy=0) { m.control(id,dx,dy); }
@@ -50,14 +98,19 @@ button {font:inherit;cursor:pointer} #error {color:salmon}
     const w=Math.max(1,Math.round(canvas.clientWidth*dpr)), h=Math.max(1,Math.round(canvas.clientHeight*dpr));
     if(canvas.width!==w || canvas.height!==h) {canvas.width=w;canvas.height=h}
     const s=Math.min(w/3.2,h/2), time=m.seconds();
-    ctx.globalCompositeOperation='source-over';ctx.fillStyle='#020306';ctx.fillRect(0,0,w,h);
-    ctx.globalCompositeOperation='lighter';
+    if(gpu) gpu.clear(w,h,s);
+    else {
+      ctx.globalCompositeOperation='source-over';ctx.fillStyle='#020306';ctx.fillRect(0,0,w,h);
+      ctx.globalCompositeOperation='lighter';
+    }
     let base=m.origin()*9;
     for(let n=0;n<count;n++) {
-      const [a,b,c,d,e,f,g,j,k]=history.subarray(base,base+9);
+      const offset=base;
       base+=9;if(base>=78*9)base=0;
       const gain=1.224*Math.pow(.955,n), phase=n*.13+time*.12;
       const light=t=>Math.round(255*(1-Math.exp(-gain*(.55+.45*Math.cos(phase+t)))));
+      if(gpu) {gpu.trail(history,offset,light(0),light(2.1),light(4.2));continue}
+      const [a,b,c,d,e,f,g,j,k]=history.subarray(offset,offset+9);
       ctx.strokeStyle=`rgb(${light(0)},${light(2.1)},${light(4.2)})`;
       const det=a*(e*k-f*j)-b*(d*k-f*g)+c*(d*j-e*g);
       ctx.lineWidth=Math.min(8*dpr,Math.max(.01,.003*s*Math.sqrt(Math.abs(det/(k*k*k)))));

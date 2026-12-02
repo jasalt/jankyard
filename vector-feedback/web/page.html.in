@@ -14,14 +14,19 @@ button {font:inherit;cursor:pointer} #error {color:salmon}
 <button data-action="1">Pause / Space</button><button data-action="2">Reset / R</button>
 <button data-action="4">−</button><button data-action="3">+</button><output id="depth"></output><span id="error" role="alert"></span></footer>
 <script>
+__WEBGL__
 (async () => {
   const bytes = Uint8Array.from(atob('__WASM__'), c=>c.charCodeAt(0));
   const {instance} = await WebAssembly.instantiate(bytes, {env:{cos:Math.cos,sin:Math.sin}});
   const m=instance.exports, contours=__MOTIF__;
   m.reset();
   const history=new Float64Array(m.memory.buffer,m.matrices(),78*9);
-  const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d',{alpha:false});
-  if (!ctx) throw Error('Canvas 2D unavailable');
+  const canvas=document.querySelector('canvas');
+  const gl=location.hash==='#webgl' && canvas.getContext('webgl',{alpha:false});
+  const gpu=gl && makeGLRenderer(gl,contours);
+  const ctx=!gpu && canvas.getContext('2d',{alpha:false});
+  if (!ctx && !gpu) throw Error('Canvas unavailable');
+  canvas.dataset.renderer=gpu?'webgl':'canvas2d';
   const status=document.querySelector('#status'), depth=document.querySelector('#depth');
   let previous=null, sample=null, samples=0, fps='--', drag=null;
   function action(id,dx=0,dy=0) { m.control(id,dx,dy); }
@@ -50,14 +55,19 @@ button {font:inherit;cursor:pointer} #error {color:salmon}
     const w=Math.max(1,Math.round(canvas.clientWidth*dpr)), h=Math.max(1,Math.round(canvas.clientHeight*dpr));
     if(canvas.width!==w || canvas.height!==h) {canvas.width=w;canvas.height=h}
     const s=Math.min(w/3.2,h/2), time=m.seconds();
-    ctx.globalCompositeOperation='source-over';ctx.fillStyle='#020306';ctx.fillRect(0,0,w,h);
-    ctx.globalCompositeOperation='lighter';
+    if(gpu) gpu.clear(w,h,s);
+    else {
+      ctx.globalCompositeOperation='source-over';ctx.fillStyle='#020306';ctx.fillRect(0,0,w,h);
+      ctx.globalCompositeOperation='lighter';
+    }
     let base=m.origin()*9;
     for(let n=0;n<count;n++) {
-      const [a,b,c,d,e,f,g,j,k]=history.subarray(base,base+9);
+      const offset=base;
       base+=9;if(base>=78*9)base=0;
       const gain=1.224*Math.pow(.955,n), phase=n*.13+time*.12;
       const light=t=>Math.round(255*(1-Math.exp(-gain*(.55+.45*Math.cos(phase+t)))));
+      if(gpu) {gpu.trail(history,offset,light(0),light(2.1),light(4.2));continue}
+      const [a,b,c,d,e,f,g,j,k]=history.subarray(offset,offset+9);
       ctx.strokeStyle=`rgb(${light(0)},${light(2.1)},${light(4.2)})`;
       const det=a*(e*k-f*j)-b*(d*k-f*g)+c*(d*j-e*g);
       ctx.lineWidth=Math.min(8*dpr,Math.max(.01,.003*s*Math.sqrt(Math.abs(det/(k*k*k)))));
