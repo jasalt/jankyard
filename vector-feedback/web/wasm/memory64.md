@@ -49,4 +49,6 @@ em++ -m64 -std=c++20 -DIMMER_HAS_LIBGC=1 -DIMMER_TAGGED_NODE=0 -I"$INC" \
   -c "$(find aot -name probe.cpp -print -quit)" -o probe.o
 ```
 
-**Next milestone:** port or replace the collector and validate scanning of tagged roots in globals, heap and stack under wasm64. Removing the preprocessor guard is not such a port. Then build a target runtime, link its initialization and the module loader, invoke `answer`, force collection, and invoke it again. Neither SDK supplies that runtime; no Jank function ran in Node in these tests.
+**Follow-up:** the [wasm64 collector probe](collector/README.md) found an upstream patch that also works on the fork for explicitly rooted tagged references, and a remaining failure for optimized locals.
+
+**Runtime milestone:** port or replace the collector and validate scanning of tagged roots in globals, heap and stack under wasm64. Removing the preprocessor guard is not such a port. Then build a target runtime, link its initialization and the module loader, invoke `answer`, force collection, and invoke it again. Neither SDK supplies that runtime; no Jank function ran in Node in these tests.
