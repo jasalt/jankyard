@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>janky bird · jank example on wasm64</title>
-<style>body{margin:0;background:#12072f;color:#ccc;font:14px system-ui;display:grid;place-items:center;min-height:100vh}canvas{display:block}pre{min-height:1.5em}</style></head>
-<body><main><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas><pre id="log"></pre></main>
+<style>body{margin:0;background:#12072f;color:#ccc;font:14px system-ui;display:grid;place-items:center;min-height:100vh}canvas{display:block}pre{min-height:1.5em}p{text-align:center}a{color:#9cf}</style></head>
+<body><main><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas><p>jank's unmodified flappy-bird example, AOT-compiled to wasm64 · <a href="https://github.com/jasalt/jankyard/tree/master/jank-flappy-wasm">Source</a></p><pre id="log"></pre></main>
 <script>
 var log = document.getElementById('log');
 var Module = { canvas: document.getElementById('canvas'), print: t => console.log(t),
