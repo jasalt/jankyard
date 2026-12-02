@@ -2,6 +2,8 @@
 
 Open **`index.html` directly in a modern browser**. No server, network access, npm, COOP/COEP headers, installation, fonts or external assets are needed. The committed page contains HTML, CSS, JavaScript, the Slipstream-generated motif and embedded Wasm. Its only external inputs are the pointer, keyboard and system font. A static host works too (`python3 -m http.server` from this directory), but is optional.
 
+For the runtime split and future Jank-first design constraints, see [boundary.md](boundary.md). For measured host/Wasm experiments and rejected alternatives, see [wasm/performance.md](wasm/performance.md).
+
 ## Run / test
 
 From `jankyard/vector-feedback`:
@@ -21,7 +23,7 @@ The browser test checked a real non-empty canvas, pause, tail resizing and reset
 ## What runs in the browser
 
 * **Jank and Slipstream run at build time**, producing the same source contour samples used by Qt and a parity witness from `feedback.model`. They do not run in the browser.
-* `web/model.c` is a freestanding wasm32 counterpart to the small numerical simulation: camera parameters, input transitions and a packed `78 * 9` matrix history. Its three constants match `feedback.model`. The exported operations are `reset`, `control`, `advance`, `matrices`, `seconds`, `depth` and `isPaused`.
+* `web/model.c` is a freestanding wasm32 counterpart to the small numerical simulation: camera parameters, input transitions and a packed `78 * 9` matrix history. Its camera defaults match `feedback.model`. The exported operations are `reset`, `control`, `advance`, `origin`, `matrices`, `seconds`, `depth` and `isPaused`. `origin` locates age zero in the fixed-capacity ring; JavaScript adds one conditional wrap per visited matrix rather than crossing the Wasm boundary for each matrix.
 * JavaScript maps Slipstream's line segments through those matrices, clips segments at the projective horizon, and strokes them on a DPR-aware Canvas 2D surface. Pointer/keyboard behavior matches the Qt desktop version. No shadow DOM or COEP-dependent memory is used.
 
 ## Toolchain investigation and recommendation
