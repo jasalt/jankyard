@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+for suite in path atlas; do
+  "${JANK:-jank}" -I vendor/SlugHorn --module-path src run "test/$suite.jank"
+done
