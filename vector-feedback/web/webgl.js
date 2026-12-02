@@ -28,7 +28,13 @@ function makeSlugRenderer(gl, asset, hook) {
       v_shapeData = a_shapeData;
       gl_Position = u_mvp * vec4(a_position, 1.0);
     }`;
-  const fragmentSource=hook;
+  const fragmentSource=hook + `
+void main() {
+  vec2 pixelWidth = vec2(fwidth(v_emCoord.x), fwidth(v_emCoord.y));
+  float fill = slug_Render(v_emCoord, 1.0 / pixelWidth, v_bandTransform,
+                           ivec2(v_shapeData.xy), ivec2(v_shapeData.zw));
+  fragColor = slipstream_fragment(v_color, fill, -1.0, v_emCoord, 1.0);
+}`;
   const program=gl.createProgram();
   gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource));
   gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragmentSource));

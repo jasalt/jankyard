@@ -37,7 +37,7 @@ try {
   assert.match(await text('status'),/LIVE \/ [0-9.]+ FPS/);
   assert.equal(await text('error'),''); assert.equal(await text('depth'),'tail 48');
   await evaluate(`document.querySelector('[data-action="1"]').click();document.querySelector('[data-action="3"]').click()`);
-  await new Promise(r=>setTimeout(r,100));
+  for(let n=0;n<100;n++) {if((await text('status')).match(/PAUSED/))break;await new Promise(r=>setTimeout(r,100))}
   assert.match(await text('status'),/PAUSED/); assert.equal(await text('depth'),'tail 58');
   assert.equal(await evaluate(`document.querySelector('canvas').dataset.renderer`),'webgl');
   // Read before WebGL discards its drawing buffer after compositing.

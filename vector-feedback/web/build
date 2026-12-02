@@ -51,7 +51,83 @@ slug = json.loads(lines[2])
 page = Path('web/page.html.in').read_text()
 # Generate the picture-plane hook for the default tail; the web renderer
 # composes it with the Slug core fragment at draw time.
-hook = '''precision highp float;
+hook = '''#version 300 es
+precision highp float;
+in vec2 v_emCoord;
+in vec4 v_color;
+flat in vec4 v_bandTransform;
+flat in vec4 v_shapeData;
+uniform sampler2D u_curveTexture;
+uniform highp usampler2D u_bandTexture;
+uniform int u_textureWidth;
+out vec4 fragColor;
+#define SLUG_INDIRECTION_SIZE 32
+uint slug_CalcRootCode(float y1, float y2, float y3) {
+  uint i1 = floatBitsToUint(y1) >> 31u;
+  uint i2 = floatBitsToUint(y2) >> 30u;
+  uint i3 = floatBitsToUint(y3) >> 29u;
+  uint shift = (i2 & 2u) | (i1 & ~2u);
+  shift = (i3 & 4u) | (shift & ~4u);
+  return ((0x2E74u >> shift) & 0x0101u);
+}
+vec2 slug_SolveRoots(float a, float b, float c) {
+  float disc=b*b-a*c, d=sqrt(max(disc,0.0)), q=b>=0.0?b+d:b-d;
+  float tFar=q/a, tNear=disc>0.0?c/q:tFar;
+  return b>=0.0?vec2(tNear,tFar):vec2(tFar,tNear);
+}
+vec2 slug_SolveHorizPoly(vec4 p12, vec2 p3) {
+  vec2 a=p12.xy-p12.zw*2.0+p3, b=p12.xy-p12.zw;
+  vec2 t=slug_SolveRoots(a.y,b.y,p12.y); float t1=t.x,t2=t.y;
+  if(abs(a.y)<1.0/65536.0) { t1=p12.y*(0.5/b.y); t2=t1; }
+  return vec2((a.x*t1-b.x*2.0)*t1+p12.x,(a.x*t2-b.x*2.0)*t2+p12.x);
+}
+vec2 slug_SolveVertPoly(vec4 p12, vec2 p3) {
+  vec2 a=p12.xy-p12.zw*2.0+p3, b=p12.xy-p12.zw;
+  vec2 t=slug_SolveRoots(a.x,b.x,p12.x); float t1=t.x,t2=t.y;
+  if(abs(a.x)<1.0/65536.0) { t1=p12.x*(0.5/b.x); t2=t1; }
+  return vec2((a.y*t1-b.y*2.0)*t1+p12.y,(a.y*t2-b.y*2.0)*t2+p12.y);
+}
+ivec2 slug_CalcBandLoc(ivec2 loc,uint offset) {
+  ivec2 p=ivec2(loc.x+int(offset),loc.y); p.y+=p.x/u_textureWidth; p.x%=u_textureWidth; return p;
+}
+ivec2 slug_CalcCurveLoc(ivec2 loc,int offset) {
+  ivec2 p=ivec2(loc.x+offset,loc.y); p.y+=p.x/u_textureWidth; p.x%=u_textureWidth; return p;
+}
+float slug_CalcCoverage(float x,float y,float xw,float yw) {
+  return clamp(max(abs(x*xw+y*yw)/max(xw+yw,1.0/65536.0),min(abs(x),abs(y))),0.0,1.0);
+}
+float slug_Render(vec2 p,vec2 ppe,vec4 bt,ivec2 loc,ivec2 bm) {
+  int qY=clamp(int(p.y*bt.y+bt.w),0,31),qX=clamp(int(p.x*bt.x+bt.z),0,31);
+  int by=int(texelFetch(u_bandTexture,ivec2(loc.x+qY,loc.y),0).r);
+  int bx=int(texelFetch(u_bandTexture,ivec2(loc.x+32+qX,loc.y),0).r);
+  float xc=0.0,xw=0.0;
+  uvec2 hd=texelFetch(u_bandTexture,ivec2(loc.x+64+by,loc.y),0).xy;
+  for(int ci=0;ci<int(hd.x);ci++) {
+    ivec2 hl=slug_CalcBandLoc(loc,hd.y+uint(ci));
+    ivec2 cl=ivec2(texelFetch(u_bandTexture,hl,0).xy);
+    vec4 p12=texelFetch(u_curveTexture,cl,0)-vec4(p,p);
+    vec2 p3=texelFetch(u_curveTexture,slug_CalcCurveLoc(cl,1),0).xy-p;
+    if(max(max(p12.x,p12.z),p3.x)*ppe.x<-.5) break;
+    uint code=slug_CalcRootCode(p12.y,p12.w,p3.y);
+    if(code!=0u) { vec2 r=slug_SolveHorizPoly(p12,p3)*ppe.x;
+      if((code&1u)!=0u){xc+=clamp(r.x+.5,0.0,1.0);xw=max(xw,clamp(1.0-abs(r.x)*2.0,0.0,1.0));}
+      if(code>1u){xc-=clamp(r.y+.5,0.0,1.0);xw=max(xw,clamp(1.0-abs(r.y)*2.0,0.0,1.0));}}
+  }
+  float yc=0.0,yw=0.0;
+  uvec2 vd=texelFetch(u_bandTexture,ivec2(loc.x+64+bm.y+1+bx,loc.y),0).xy;
+  for(int ci=0;ci<int(vd.x);ci++) {
+    ivec2 vl=slug_CalcBandLoc(loc,vd.y+uint(ci));
+    ivec2 cl=ivec2(texelFetch(u_bandTexture,vl,0).xy);
+    vec4 p12=texelFetch(u_curveTexture,cl,0)-vec4(p,p);
+    vec2 p3=texelFetch(u_curveTexture,slug_CalcCurveLoc(cl,1),0).xy-p;
+    if(max(max(p12.y,p12.w),p3.y)*ppe.y<-.5) break;
+    uint code=slug_CalcRootCode(p12.x,p12.z,p3.x);
+    if(code!=0u) { vec2 r=slug_SolveVertPoly(p12,p3)*ppe.y;
+      if((code&1u)!=0u){yc-=clamp(r.x+.5,0.0,1.0);yw=max(yw,clamp(1.0-abs(r.x)*2.0,0.0,1.0));}
+      if(code>1u){yc+=clamp(r.y+.5,0.0,1.0);yw=max(yw,clamp(1.0-abs(r.y)*2.0,0.0,1.0));}}
+  }
+  return slug_CalcCoverage(xc,yc,xw,yw);
+}
 uniform float u_decay;
 uniform float u_time;
 '''
