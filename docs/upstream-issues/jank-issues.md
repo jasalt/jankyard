@@ -48,7 +48,7 @@ jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 |---|---|
 | [`2026-12-02-jank-jit-teardown-race`](2026-12-02-jank-jit-teardown-race/) | Process exit destroys the JIT while another thread is still using it (SIGSEGV) |
 | [`2026-12-02-jank-loop-without-exit`](2026-12-02-jank-loop-without-exit/) | A `loop` that always recurs fails to compile: `'break' statement not in loop or switch statement` |
-| [`2026-12-02-jank-cpp-cast-downcast`](2026-12-02-jank-cpp-cast-downcast/) | `cpp/cast` and `cpp/unsafe-cast` reject base-to-derived pointer casts that `static_cast` allows |
+| [`2026-12-02-jank-cpp-cast-downcast`](2026-12-02-jank-cpp-cast-downcast/) | `cpp/cast` rejects conversions that `static_cast` allows: base-to-derived pointers, integers to enums, scoped enums to integers |
 | [`2026-12-02-jank-explicit-function-template-args`](2026-12-02-jank-explicit-function-template-args/) | No way to call a free function template with explicit template arguments |
 | [`2026-12-02-jank-member-call-static-overload`](2026-12-02-jank-member-call-static-overload/) | Member call `(.f x y)` is ambiguous when the class also has a static `f(a, b)` |
 | [`2026-12-02-jank-catch-default-binds-nil`](2026-12-02-jank-catch-default-binds-nil/) | `(catch :default e ...)` binds `e` to nil, so the exception can't be inspected or rethrown |

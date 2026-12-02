@@ -1,5 +1,7 @@
-;; Downcasting a base-class pointer to a derived-class pointer, which C++
-;; static_cast allows, is rejected by both cpp/cast and cpp/unsafe-cast.
+;; cpp/cast rejects conversions that C++ static_cast allows: a base-class
+;; pointer to a derived-class pointer, an integer to an enum, and a scoped
+;; enum to an integer. cpp/unsafe-cast does the enum conversions, but not the
+;; downcast.
 (ns repro)
 
 (cpp/raw "
@@ -8,12 +10,21 @@ struct circle : shape { int radius{ 42 }; };
 inline shape *make_shape() { return new circle{}; }
 /* The same downcast, in C++: compiles and works. */
 inline int radius_in_cpp(shape * const s) { return static_cast<circle *>(s)->radius; }
+
+enum weight { light = 300, bold = 700 };
+enum class perms : unsigned { none = 0, owner_read = 0400 };
+inline int weight_value(weight const w) { return w; }
+inline perms owner_read() { return perms::owner_read; }
 ")
 
 (println "in C++:" (cpp/radius_in_cpp (cpp/make_shape)))
 
-(doseq [[label form] [["cpp/cast" "(let [c (cpp/cast (:* cpp/circle) (cpp/make_shape))] (.-radius c))"]
-                      ["cpp/unsafe-cast" "(let [c (cpp/unsafe-cast (:* cpp/circle) (cpp/make_shape))] (.-radius c))"]]]
+(doseq [[label form] [["downcast, cpp/cast" "(let [c (cpp/cast (:* cpp/circle) (cpp/make_shape))] (.-radius c))"]
+                      ["downcast, cpp/unsafe-cast" "(let [c (cpp/unsafe-cast (:* cpp/circle) (cpp/make_shape))] (.-radius c))"]
+                      ["int to enum, cpp/cast" "(let [i (cpp/cast cpp/int 700)] (cpp/weight_value (cpp/cast cpp/weight i)))"]
+                      ["int to enum, cpp/unsafe-cast" "(let [i (cpp/cast cpp/int 700)] (cpp/weight_value (cpp/unsafe-cast cpp/weight i)))"]
+                      ["scoped enum to int, cpp/cast" "(cpp/cast cpp/int (cpp/owner_read))"]
+                      ["scoped enum to int, cpp/unsafe-cast" "(cpp/unsafe-cast cpp/int (cpp/owner_read))"]]]
   (println label "=>"
            (try (eval (read-string form))
                 (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e)))))))
