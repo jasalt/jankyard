@@ -45,6 +45,18 @@ sorted map with `std::map` bounds through `cpp/raw` instead of `subseq`. With
 jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 `load-file`.
 
+Also checked on 2026-12-02 and not filed, because jank behaves as intended:
+
+- **`format` takes `std::format`'s syntax** (`{:02}`, not `%02d`); a `%`
+  pattern comes back unchanged. Its docstring says "Formats a string using
+  std::format", and jank's own `jank.perf` uses `{}` patterns. The book's
+  "Differences from Clojure" page doesn't list it, which would be a one-line
+  change there.
+- **`QPalette::setColor` found no matching overload.** The probe called it on
+  `(.palette w)`, which is a `const QPalette &`. A copy,
+  `(cpp/QPalette. (.palette w))`, takes it. It works from jank with enum
+  arguments and temporaries.
+
 ## Drafts here (no existing issue)
 
 | Directory | Proposed title |
