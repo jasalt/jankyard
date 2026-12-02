@@ -1,0 +1,4 @@
+(ns rooted)
+(cpp/raw "extern \"C\" void force_collection();")
+(defn keep-live [x] (cpp/force_collection) x)
+(defn module-value [] 5000000042)

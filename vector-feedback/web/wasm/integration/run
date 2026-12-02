@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Run in a fresh scratch directory; paths supplied by the caller are absolute.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+: "${JANK:?host jank executable}" "${INC:?matching packaged Jank headers}" "${JANK_SRC:?matching Jank checkout}" "${GC_SRC:?patched collector checkout}" "${GC_LIB:?wasm64 libgc.a with POINTER_MASK}"
+work=$(mktemp -d "${TMPDIR:-/tmp}/rooted-aot.XXXXXX")
+echo "Probe artifacts: $work"
+cd "$work"
+cp "$here/rooted.jank" .
+"$JANK" --target-dir "$PWD/aot" --module-path . --output-target cpp compile-module rooted
+cpp=$(find aot -name rooted.cpp -print -quit)
+# Bind the generated names, without editing the arities or guessing emitter IDs.
+python3 - "$cpp" >bindings.hpp <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+def one(pattern):
+    m, = re.findall(pattern, s)
+    return m
+constant = one(r'new \(&rooted::(\w+)\) auto\(_jank_int\(5000000042\)\);')
+print('#include <jank/prelude.hpp>')
+print(f'namespace rooted {{extern jank::runtime::obj::integer_ref {constant};}}')
+print(f'#define MODULE_CONSTANT rooted::{constant}')
+for macro, name in [('KEEP_LIVE','keep_live'), ('MODULE_VALUE','module_value')]:
+    fn = one(r'extern "C" jank::runtime::object_ref (rooted\$'+name+r'_\d+_\d+)\(')
+    print(f'#define {macro} {fn}')
+print('using R=jank::runtime::object_ref; extern "C" R KEEP_LIVE(R,R); extern "C" R MODULE_VALUE(R);')
+PY
+src="$JANK_SRC/compiler+runtime/src/cpp/jank"
+flags=(-m64 -DNDEBUG -flto -O2 -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination -std=c++20 -DIMMER_HAS_LIBGC=1 -DIMMER_TAGGED_NODE=0 -I"$INC" -I. -Wno-return-type-c-linkage)
+em++ "${flags[@]}" "$cpp" "$src"/{codegen/api,runtime/object,runtime/obj/{number,nil}}.cpp \
+  "$GC_SRC/gc_badalc.cc" "$here/driver.cpp" "$GC_LIB" -sENVIRONMENT=node -o integrated.cjs
+node integrated.cjs
+for case in omit-module:5 omit-slot:6; do
+  status=0
+  node integrated.cjs "${case%:*}" >negative.log 2>&1 || status=$?
+  test "$status" = 1 && grep -Fx "live check: finalized=${case#*:} safepoints=1" negative.log || exit 1
+done

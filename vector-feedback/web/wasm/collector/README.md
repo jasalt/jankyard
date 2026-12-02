@@ -35,4 +35,6 @@ node probe.cjs
 
 To reproduce the negative controls, add `-DOMIT_ROOT_REGISTRATION` or `-DUNSPILLED_LOCAL` to the **probe** compilation, one at a time. For the mask control, use a fresh collector build with `-DCMAKE_C_FLAGS=-m64` and no other changes. Failures exit nonzero and report finalizer bits: `1` child, `2` parent, `4` unreachable control.
 
+**Follow-up:** the [AOT integration witness](../integration/README.md) runs two actual Jank-generated arities with a registered module global and caller-side root slot, including negative controls for each.
+
 **Integration consequence:** backporting the configuration change gets a usable *allocator and collector for explicitly rooted references*, not a drop-in GC for arbitrary compiled Jank. A runtime port needs to register module/global storage and keep all live references visible across every possible collection (for example via compiler-maintained shadow root slots, or a separately validated Wasm-local scanning mechanism). Spilling just the witness local is not a general fix. Typed allocation, optimized Jank-generated frames, threads, and browser behavior were not validated; this probe does not link libjank.
