@@ -19,9 +19,11 @@ This differs from [`../emscripten-flappybird`](../emscripten-flappybird/), which
 
 [`main.cpp`](main.cpp) mirrors jank's generated AOT `main` (`aot/processor.cpp gen_entrypoint`). It calls `jank_init_static`, loads core, registers modules, then loads the driver namespace through the runtime.
 
-## The only behavioural difference: who owns the loop
+## Differences from the desktop run
 
 On the desktop, `-main` blocks in `(while (cpp/! (cpp/WindowShouldClose)) …)`. A browser tab can't block, so [`web.jank`](src/org/jank_lang/example/flappy_bird/web.jank) splits `-main` into `init!` (open the window, `start-game`) and `frame!` (one iteration of that loop body, calling the example's `step-frame` and `draw-frame!`). `main.cpp` calls `frame!` from `emscripten_set_main_loop`. `global-state` is updated with `alter-var-root` instead of a nested `def`; it is the same Var.
+
+`init!` also trims every Var's metadata to `:dynamic`, `:private` and `:macro`. Docstrings, arglists and source positions are dropped; nothing in this build reads them, as there is no REPL or `eval`. The reason is [below](#garbage-collection-what-is-rooted-and-why-it-is-safe).
 
 Not exercised: `-main` itself and the `(comment (future …))` block. Threads, `eval`, the REPL and the JIT are unavailable: `context_static.cpp` throws for `eval`/`compile`, and the collector is built without threads.
 
@@ -37,6 +39,16 @@ What was tried instead:
 - binaryen `--spill-pointers` aborts on memory64 (`getStackSpace: failed to find the stack pointer`, then `unhandled pointerType`).
 - An ASYNCIFY BDWGC build, which scans registers through `emscripten_scan_registers`, links but makes no progress for 20+ minutes on a 10-line probe.
 
+What a collection costs is marking the live heap; sweeping is under 1 ms. Most of that live heap was `clojure.core`'s Var metadata. The static runtime realizes it with `read-string` the first time `refer` checks `:private`, and that keeps a source-position map on every nested form ([upstream draft](../docs/upstream-issues/2026-12-02-jank-aot-var-metadata-size/)).
+
+| Var metadata after `init!` | live after GC | reachable objects | GC pause, avg / max |
+|---|---|---|---|
+| as realized | 27 MB | 11.2 MB | 13.6–15.3 / 15–22 ms |
+| same values, positions on nested forms removed | 37 MB | 12.6 MB | 19–22 / 22–26 ms |
+| only `:dynamic`, `:private`, `:macro` (shipped) | 4.3 MB | 1.0 MB | 4.1–5.6 / 6–8.5 ms |
+
+The middle row is the value-preserving fix proposed upstream, done from Jank code. On wasm it backfires: the rebuilt maps outlive the old ones in the 16 MiB between collections, and the result is more scattered. In a desktop AOT binary the same code shrinks reachable objects from 11.1 to 4.4 MiB, so it belongs in the runtime, not in an embedding.
+
 The between-frame policy is a real limitation. A long computation in a single frame can only grow the heap, and an embedding has to know its safe points. It is not the general solution desktop jank has.
 
 ## Measured (Chromium 153, headless SwiftShader, this machine)
@@ -45,11 +57,11 @@ The between-frame policy is a real limitation. A long computation in a single fr
 |---|---|
 | start → menu (Wasm compile, jank init, core + modules load, window) | 0.64–0.91 s |
 | frame rate while the autopilot plays | 59.7–60.3 fps (rAF-capped) |
-| heap / collections over one test (~10 s) | 52.6 MB heap; ~217 MiB allocated in total; 10 collections, 15–19 ms average, ≤ 25 ms worst |
-| stress mode `GC_THRESHOLD=0` (collect after *every* frame) | passes; ~550 collections; 53.6–54.3 fps |
+| heap / collections over one test (~10 s) | 52.6 MB heap, 4.3 MB live; ~220 MiB allocated in total; 10 collections, 4–6 ms average, ≤ 8.5 ms worst (13 ms once under host load) |
+| stress mode `GC_THRESHOLD=0` (collect after *every* frame) | passes; ~540 collections, 3.3–4.1 ms average |
 | clean build / incremental relink | 3 min 40 s on 8 threads / ~40 s |
 
-Each collection is a full mark of a ~26 MB live heap, mostly `clojure.core`'s Vars, fns and metadata. That costs about one dropped frame per collection. The game allocates on the order of 17 MiB/s, since every frame rebuilds a 100-column vector of maps. With a 16 MiB threshold, that is roughly one 15–25 ms frame per second. The averaged rate still reads 60 fps because rAF frames absorb it. A larger threshold trades memory for fewer pauses. The collector is not incremental here.
+The game allocates on the order of 17 MiB/s, since every frame rebuilds a 100-column vector of maps. With a 16 MiB threshold, that is about one collection per second. `frame!` takes about 2 ms, so a frame plus a 4–8 ms collection stays inside the 16.7 ms budget. Before the metadata trim it went over the budget in 4–9 of ~540 frames. The test reports the slowest rAF interval. An occasional 33 ms frame shows up equally with and without the trim, and more often when the host is loaded, so it isn't attributed to GC. The collector is not incremental here: this BDWGC build has no dirty-page tracking, so a slice re-marks everything.
 
 Not measured: the native binary's frame time under the same load, real GPUs, or browsers other than Chromium.
 

@@ -4,7 +4,21 @@
   (:include "raylib.h")
   (:require [org.jank-lang.example.flappy-bird :as fb]))
 
+(defn- minimize-var-meta!
+  "Static jank realizes Var metadata with read-string, keeping a :jank/source
+   map on every nested form (../docs/upstream-issues/
+   2026-12-02-jank-aot-var-metadata-size). That is most of the live heap each
+   collection marks. Without eval or a REPL nothing reads docs, arglists or
+   positions, so keep only the keys the runtime itself checks."
+  []
+  (doseq [n (all-ns)
+          v (vals (ns-interns n))
+          :let [m (meta v)]
+          :when m]
+    (reset-meta! v (select-keys m [:dynamic :private :macro]))))
+
 (defn init! []
+  (minimize-var-meta!)
   (cpp/InitWindow fb/screen-width fb/screen-height "janky bird")
   (alter-var-root #'fb/global-state (fn [_] (fb/start-game fb/default-state))))
 

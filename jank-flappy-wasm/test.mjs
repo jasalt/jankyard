@@ -65,7 +65,8 @@ try {
 
   // Autopilot: hold real Space while the bird is below the next gap's centre.
   // Frames are counted while the autopilot plays, so the rate covers real gameplay frames.
-  await run(`window.frames_ = 0; (function f() { frames_++; requestAnimationFrame(f); })()`);
+  await run(`window.frames_ = 0; window.dts_ = []; window.last_ = 0;
+    (function f(t) { frames_++; if (last_) dts_.push(t - last_); last_ = t; requestAnimationFrame(f); })(performance.now())`);
   const tPlay = await run('performance.now()');
   let down = false;
   const space = async want => { if (want !== down) await key(' ', 'Space', 32, (down = want) ? 'keyDown' : 'keyUp'); };
@@ -79,6 +80,7 @@ try {
   assert.ok(score >= 300, `score ${score}`);
   await shot('web-playing');
   const fps = await run(`1000 * frames_ / (performance.now() - ${tPlay})`);
+  const slowest = await run('Math.max(...dts_)');
 
   await press('p', 'KeyP', 80);
   await until(`Module._jank_test_state(3) === ${PAUSED}`, 'P pauses');
@@ -96,5 +98,5 @@ try {
   assert.deepEqual(errors, []);
   const secs = (Date.now() - tStart) / 1000;
   console.log(`passed in ${secs.toFixed(1)} s, allocated ${(await run('Number(Module._jank_gc_allocated())') / 2 ** 20).toFixed(1)} MiB: menu click, Space to score ${score}, P pause/resume, game over, ENTER; `
-    + `${fps.toFixed(1)} fps; ${await stats()}; screenshots in target/`);
+    + `${fps.toFixed(1)} fps, slowest frame ${slowest.toFixed(1)} ms; ${await stats()}; screenshots in target/`);
 } finally { ws?.close(); chrome.kill(); }
