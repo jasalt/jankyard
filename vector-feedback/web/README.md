@@ -1,10 +1,10 @@
-# Offline Jank AOT / WebGL demo
+# Offline Jank AOT / WebGL2 demo
 
 **[Live demo](https://jank-emscripten-vector-feedback.pages.dev/)**
 
-Open `index.html` directly in a browser with **WebAssembly memory64 and WebGL**. No server, npm, network requests or runtime installation. Drag to pan/tilt/roll, wheel to zoom, Space to pause, R to reset, +/- to resize history. The HUD reports rendered frames over wall time, not simulation ticks.
+Open `index.html` directly in a browser with **WebAssembly memory64 and WebGL2**. No server, npm, network requests or runtime installation. Drag to pan/tilt/roll, wheel to zoom, Space to pause, R to reset, +/- to resize history. The HUD reports rendered frames over wall time, not simulation ticks.
 
-`aot/plane_model.jank` runs in the browser: host Jank emits C++ for its control and advance functions; Emscripten compiles those arities to wasm64. The browser has no C or JavaScript fallback simulator. The browser-oriented Jank model uses native numeric interop rather than the desktop model’s maps/Vars; they are checked against each other, not claimed to be the same binary. A WebGL vertex shader projects and shades the host Slipstream contours. JavaScript instantiates the embedded module, handles browser input, schedules frames and submits WebGL draws. See [boundary.md](boundary.md).
+`aot/plane_model.jank` runs in the browser: host Jank emits C++ for its control and advance functions; Emscripten compiles those arities to wasm64. The browser-oriented Jank model uses native numeric interop rather than the desktop model’s maps/Vars; they are checked against each other, not claimed to be the same binary. WebGL2 draws the picture plane as a Slipstream/Slug shape, with band/curve textures exported at build time, and a fragment hook shades the feedback trail from the model’s history matrices. JavaScript instantiates the embedded module, handles browser input, schedules frames and submits draws. See [boundary.md](boundary.md).
 
 ## Rebuild and test
 
@@ -19,6 +19,6 @@ node web/parity.mjs
 node web/test.mjs /path/to/chromium
 ```
 
-The build embeds Emscripten’s single-file module and static motif in `index.html`. The parity test runs the same built module in Node, changes camera mid-trail, forces collection and checks all 432 coefficients against host `feedback.model`. The Chromium test opens the committed page via `file://` with SwiftShader and checks real rendering, pause, tail and reset. Neither test requires a dev server.
+The build embeds Emscripten’s single-file module, the Slug asset and the generated shader hook in `index.html`. The parity test runs the same built module in Node, changes camera mid-trail, forces collection and checks all 432 coefficients against host `feedback.model`. The Chromium test opens the committed page via `file://` with SwiftShader and checks real rendering, pause, tail and reset. Neither test requires a dev server.
 
 Runtime investigations: [memory64](wasm/memory64.md), [collector roots](wasm/collector/README.md), [direct AOT arities](wasm/integration/README.md).
