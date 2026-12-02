@@ -3,7 +3,8 @@
 Checked 2026-12-02 against all 460 issues in
 [jank-lang/jank](https://github.com/jank-lang/jank/issues) (83 open): titles,
 and bodies for the specific terms. Problems with no matching issue have a
-draft and a reproduction in the dated directories here (see the last section).
+draft and a reproduction in the dated directories here, to send manually
+(see the last section).
 
 ## Open issues that affect this code
 
@@ -57,29 +58,40 @@ Also checked on 2026-12-02 and not filed, because jank behaves as intended:
   `(cpp/QPalette. (.palette w))`, takes it. It works from jank with enum
   arguments and temporaries.
 
-## Drafts here (no existing issue)
+## Drafts to send manually
 
-| Directory | Proposed title |
-|---|---|
-| [`2026-12-02-jank-jit-teardown-race`](2026-12-02-jank-jit-teardown-race/) | Process exit destroys the JIT while another thread is still using it (SIGSEGV) |
-| [`2026-12-02-jank-loop-without-exit`](2026-12-02-jank-loop-without-exit/) | A `loop` that always recurs fails to compile: `'break' statement not in loop or switch statement` |
-| [`2026-12-02-jank-cpp-cast-downcast`](2026-12-02-jank-cpp-cast-downcast/) | `cpp/cast` rejects conversions that `static_cast` allows: base-to-derived pointers, integers to enums, scoped enums to integers |
-| [`2026-12-02-jank-explicit-function-template-args`](2026-12-02-jank-explicit-function-template-args/) | No way to call a free function template with explicit template arguments |
-| [`2026-12-02-jank-member-call-static-overload`](2026-12-02-jank-member-call-static-overload/) | Member call `(.f x y)` is ambiguous when the class also has a static `f(a, b)` |
-| [`2026-12-02-jank-catch-default-binds-nil`](2026-12-02-jank-catch-default-binds-nil/) | `(catch :default e ...)` binds `e` to nil, so the exception can't be inspected or rethrown |
-| [`2026-12-02-jank-nrepl-output-capture`](2026-12-02-jank-nrepl-output-capture/) | nREPL output capture redirects the whole process's stdout and stderr, taking other threads' output |
-| [`2026-12-02-jank-module-cache-freshness`](2026-12-02-jank-module-cache-freshness/) | The compiled-module cache is reused after a header the module `:include`s changes |
-| [`2026-12-02-jank-nrepl-syntax-quote-splice`](2026-12-02-jank-nrepl-syntax-quote-splice/) | Over nREPL, a `defmacro` whose syntax-quote uses `~@` fails: "`clojure.core/concat*` is private" |
-| [`2026-12-02-jank-utf8-locale`](2026-12-02-jank-utf8-locale/) | Non-ASCII characters depend on the process locale: under `LANG=C`, `(char 233)` throws, `int` gives 0 and the reader rejects UTF-8 |
-| [`2026-12-02-jank-string-nth-bytes`](2026-12-02-jank-string-nth-bytes/) | `nth` on a string returns one byte of a multi-byte character, which `int` converts to 0 |
-| [`2026-12-02-jank-string-literal-array-param`](2026-12-02-jank-string-literal-array-param/) | A string literal passed to a `const char (&)[N]` parameter fails to compile: the generated C++ passes a `const char *` |
-| [`2026-12-02-jank-struct-hidden-by-function`](2026-12-02-jank-struct-hidden-by-function/) | A C struct named like a function (`struct stat`, `struct sigaction`) can't be used from jank |
+None of these has been posted, and none is posted from here. To send one, open
+an issue at [jank-lang/jank](https://github.com/jank-lang/jank/issues/new)
+with the title and the text under "Issue draft" in its README, and attach or
+paste its reproduction. For the comment, post the text under "Comment draft"
+on the issue. Then put the issue's number in the Sent column.
 
-A comment for an existing issue, with its reproduction:
+New issues (no existing issue matches):
 
-| Directory | Issue |
-|---|---|
-| [`2026-12-02-jank-1186-global-function-comment`](2026-12-02-jank-1186-global-function-comment/) | [#1186](https://github.com/jank-lang/jank/issues/1186): global C functions are generated unqualified, also through `std::`, so qualifying the call doesn't help |
+| Directory | Proposed title | Sent |
+|---|---|---|
+| [`2026-12-02-jank-jit-teardown-race`](2026-12-02-jank-jit-teardown-race/) | Process exit destroys the JIT while another thread is still using it (SIGSEGV) | not yet |
+| [`2026-12-02-jank-loop-without-exit`](2026-12-02-jank-loop-without-exit/) | A `loop` that always recurs fails to compile: `'break' statement not in loop or switch statement` | not yet |
+| [`2026-12-02-jank-cpp-cast-downcast`](2026-12-02-jank-cpp-cast-downcast/) | `cpp/cast` rejects conversions that `static_cast` allows: base-to-derived pointers, integers to enums, scoped enums to integers | not yet |
+| [`2026-12-02-jank-explicit-function-template-args`](2026-12-02-jank-explicit-function-template-args/) | No way to call a free function template with explicit template arguments | not yet |
+| [`2026-12-02-jank-member-call-static-overload`](2026-12-02-jank-member-call-static-overload/) | Member call `(.f x y)` is ambiguous when the class also has a static `f(a, b)` | not yet |
+| [`2026-12-02-jank-catch-default-binds-nil`](2026-12-02-jank-catch-default-binds-nil/) | `(catch :default e ...)` binds `e` to nil, so the exception can't be inspected or rethrown | not yet |
+| [`2026-12-02-jank-nrepl-output-capture`](2026-12-02-jank-nrepl-output-capture/) | nREPL output capture redirects the whole process's stdout and stderr, taking other threads' output | not yet |
+| [`2026-12-02-jank-module-cache-freshness`](2026-12-02-jank-module-cache-freshness/) | The compiled-module cache is reused after a header the module `:include`s changes | not yet |
+| [`2026-12-02-jank-nrepl-syntax-quote-splice`](2026-12-02-jank-nrepl-syntax-quote-splice/) | Over nREPL, a `defmacro` whose syntax-quote uses `~@` fails: "`clojure.core/concat*` is private" | not yet |
+| [`2026-12-02-jank-utf8-locale`](2026-12-02-jank-utf8-locale/) | Non-ASCII characters depend on the process locale: under `LANG=C`, `(char 233)` throws, `int` gives 0 and the reader rejects UTF-8 | not yet |
+| [`2026-12-02-jank-string-nth-bytes`](2026-12-02-jank-string-nth-bytes/) | `nth` on a string returns one byte of a multi-byte character, which `int` converts to 0 | not yet |
+| [`2026-12-02-jank-string-literal-array-param`](2026-12-02-jank-string-literal-array-param/) | A string literal passed to a `const char (&)[N]` parameter fails to compile: the generated C++ passes a `const char *` | not yet |
+| [`2026-12-02-jank-struct-hidden-by-function`](2026-12-02-jank-struct-hidden-by-function/) | A C struct named like a function (`struct stat`, `struct sigaction`) can't be used from jank | not yet |
+
+A comment on an existing issue, with its reproduction:
+
+| Directory | Issue | Sent |
+|---|---|---|
+| [`2026-12-02-jank-1186-global-function-comment`](2026-12-02-jank-1186-global-function-comment/) | [#1186](https://github.com/jank-lang/jank/issues/1186): global C functions are generated unqualified, also through `std::`, so qualifying the call doesn't help | not yet |
+
+Not drafted: the additions suggested for [#413](https://github.com/jank-lang/jank/issues/413)
+and [#324](https://github.com/jank-lang/jank/issues/324) in the first table.
 
 Each was reproduced on 2026-12-02 with jank built from `main` at `15a4be9`
 (2026-11-27), clang and LLVM 23.1.0, Fedora 44 x86_64.
