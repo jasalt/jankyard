@@ -238,6 +238,8 @@ As of this jank version:
 - `cpp/unsafe-cast` refuses downcasts (`QWidget*` to `QLabel*`), and static
   members can't be called through an instance. Use `(cpp/QCoreApplication.quit)`
   for the latter. Downcasts live in `bridge.hpp`.
+- `cpp/cast` refuses `int` → enum (`QFont::Weight`) and a scoped enum →
+  `int`. `cpp/unsafe-cast` does both.
 - AOT compiles each module separately, so C++ shared between namespaces goes in
   a header both `:include`, not in one namespace's `cpp/raw`.
 - Qt keeps signal lambdas and queued work in memory the GC doesn't scan, so
