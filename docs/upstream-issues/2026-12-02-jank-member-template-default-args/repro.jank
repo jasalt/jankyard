@@ -1,0 +1,20 @@
+;; A member function template called with explicit template arguments doesn't
+;; get its default function arguments: the call must pass them all. A plain
+;; member function's defaults apply.
+(ns repro)
+
+(cpp/raw "
+struct scaler
+{
+  int plain(int const x, int const by = 10) const { return x * by; }
+  template <typename T>
+  T get(int const x, int const by = 10) const { return static_cast<T>(x * by); }
+};
+")
+
+(doseq [[label form] [["plain member, default used" "(.plain (cpp/scaler.) 4)"]
+                      ["member template, all arguments" "(#cpp (scaler.get int) (cpp/scaler.) 4 10)"]
+                      ["member template, default used" "(#cpp (scaler.get int) (cpp/scaler.) 4)"]]]
+  (println label "=>"
+           (try (eval (read-string form))
+                (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e)))))))

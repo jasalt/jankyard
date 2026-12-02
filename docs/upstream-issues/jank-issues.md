@@ -84,6 +84,7 @@ New issues (no existing issue matches):
 | [`2026-12-02-jank-string-literal-array-param`](2026-12-02-jank-string-literal-array-param/) | A string literal passed to a `const char (&)[N]` parameter fails to compile: the generated C++ passes a `const char *` | not yet |
 | [`2026-12-02-jank-struct-hidden-by-function`](2026-12-02-jank-struct-hidden-by-function/) | A C struct named like a function (`struct stat`, `struct sigaction`) can't be used from jank | not yet |
 | [`2026-12-02-jank-aot-unbox-after-let`](2026-12-02-jank-aot-unbox-after-let/) | An `-O2` AOT build fails to compile a fn that unboxes inside a `let` and again after it: "use of undeclared identifier" | not yet |
+| [`2026-12-02-jank-member-template-default-args`](2026-12-02-jank-member-template-default-args/) | A member function template called with explicit template arguments ignores its default arguments | not yet |
 
 A comment on an existing issue, with its reproduction:
 
