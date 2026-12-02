@@ -35,12 +35,12 @@ No code is in C++ for performance.
 
 ## Measurements
 
-Both measured under the JIT on 2026-12-02. Neither justified keeping code in C++.
+Measured under the JIT on 2026-12-02. Neither justified keeping code in C++.
 
 | What | Result | Decision |
 |---|---|---|
 | glimmer's process-wide `deref` rebinding | 41 ns a call against 6 ns for jank's own. A re-render of 1000 keyed rows (mock backend, 51–54 ms) does 7016 derefs, about 0.25 ms, or 0.5%. | Stays jank: the reconciler doesn't get a deref of its own. (glimmer README) |
-| A prop write by name (reflection) | Direct `setToolTip`: 150 ns. By name in C++ (`QMetaProperty`, signal blocker): 390–400 ns. `reflect/write-prop!` from jank: 1.9–2.0 µs. | Reflection stays: about 2 ms for a render patching 1000 props, with no per-widget code. The jank side's overhead is an optimization item below. |
+| A prop write by name (reflection) | Direct `setToolTip`: 150 ns (first measurement). Re-measured with 200 000 writes alternating two tooltips, at the default optimization level (and `-O2`): by name in C++ (`QMetaProperty`, signal blocker) 614–636 ns (343–357 ns); the old `write-prop!`, dispatching on the property's kind on every write, 909 ns (453 ns); `reflect/setter`, dispatching once, 739–769 ns (421–539 ns). The first measurement's 1.9–2.0 µs for `write-prop!` didn't reproduce. | Reflection stays: under 1 ms for a render patching 1000 props, with no per-widget code. Props use `reflect/setter` (`8abb914`). |
 
 ## Moved to jank
 
@@ -64,8 +64,6 @@ Each item: what to do, and what it waits on.
   remove `post`'s lambdas. Validate thread safety from a worker thread.
 - [ ] **Meta-object helpers in jank** once [#47](https://github.com/jank-lang/jank/issues/47)
   lets fns take native values. Every call is validated.
-- [ ] **Hoist the kind dispatch out of `write-prop!`** (perf). Build one setter
-  per kind when the spec is made, and measure against the 1.9–2.0 µs above.
 - [ ] **`subseq`/`rsubseq`** once jank ports them: drop `glimmer_sorted_entry`.
 - [ ] **The class list as jank code** calling `make<T>()`, once explicit
   template arguments and memory the GC doesn't own are available.
