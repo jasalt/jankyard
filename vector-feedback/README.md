@@ -4,7 +4,16 @@ Native Jank reimplementation of [jasalt/vector-feedback](https://github.com/jasa
 
 ## Run
 
-From `jankyard/vector-feedback`, with Jank, Qt 6 Widgets development files and `pkg-config` installed:
+**Fedora:** If `./run` reports `Qt6Widgets development files required`, install the development package and `pkg-config` in the same environment where you run the demo (host, toolbox, or VM). The Qt runtime alone does not provide `Qt6Widgets.pc`.
+
+```sh
+sudo dnf install qt6-qtbase-devel pkgconf-pkg-config
+pkg-config --modversion Qt6Widgets   # should print a 6.x version
+```
+
+If the version check still fails in a Nix or custom shell, try `env -u PKG_CONFIG_LIBDIR /usr/bin/pkg-config --modversion Qt6Widgets` to check Fedora's default search path. If that works, run `./run` from a Fedora shell with `/usr/bin/pkg-config` on PATH and `PKG_CONFIG_LIBDIR` unset; set `JANK` to the compiler's absolute path if needed.
+
+Then, from `jankyard/vector-feedback`:
 
 ```sh
 git submodule update --init ../slipstream/vendor/SlugHorn
