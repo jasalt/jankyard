@@ -1,4 +1,6 @@
-# Wasm and Jank performance experiments
+# Historical Wasm and Jank performance experiments
+
+These measurements and commands refer to the **retired C/Canvas implementation at `cfcd04e`**, not the current AOT Jank browser artifact. Check out that revision to reproduce them.
 
 Measured 2026-12-02 on the available Ryzen 7 PRO 7840U environment, with local Jank 0.1-alpha (`15a4be957`), Node 24.18.0 and Clang 21.1.8. Host Jank measurements are interpreter timings, not AOT. Wasm measurements call `advance(1/60)` from Node for 100,000 warmed ticks, three times, with the default 48-history depth. These are numerical kernel timings, **not end-to-end browser FPS**.
 

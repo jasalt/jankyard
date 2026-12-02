@@ -9,9 +9,8 @@ import assert from 'node:assert/strict';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const binary = process.argv[2] || 'chromium';
 const profile = await mkdtemp(`${tmpdir()}/feedback-`);
-const webgl=process.argv[3]==='webgl';
-const urlSuffix='web/index.html'+(webgl?'#webgl':'');
-const flags=webgl?['--use-angle=swiftshader','--enable-unsafe-swiftshader']:['--disable-gpu'];
+const urlSuffix='web/index.html';
+const flags=['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
 const chrome = spawn(binary, ['--headless','--no-sandbox',...flags,'--disable-dev-shm-usage',
   `--user-data-dir=${profile}`,'--remote-debugging-port=0',`file://${root}/${urlSuffix}`],
   { stdio: 'ignore' });
@@ -40,7 +39,7 @@ try {
   await evaluate(`document.querySelector('[data-action="1"]').click();document.querySelector('[data-action="3"]').click()`);
   await new Promise(r=>setTimeout(r,100));
   assert.match(await text('status'),/PAUSED/); assert.equal(await text('depth'),'tail 58');
-  assert.equal(await evaluate(`document.querySelector('canvas').dataset.renderer`),webgl?'webgl':'canvas2d');
+  assert.equal(await evaluate(`document.querySelector('canvas').dataset.renderer`),'webgl');
   // Read before WebGL discards its drawing buffer after compositing.
   const capture=()=>evaluate(`new Promise(ok=>requestAnimationFrame(()=>ok(document.querySelector('canvas').toDataURL().split(',')[1])))`);
   const screenshot=await capture();

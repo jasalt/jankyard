@@ -65,7 +65,7 @@ QT_QPA_PLATFORM=offscreen ./run --frames 48 --capture /tmp/feedback.ppm
 
 ## Offline website
 
-Open **[`web/index.html`](web/index.html)** directly in a modern browser. It is a self-contained, offline Wasm/Canvas implementation with the same controls and Slipstream-generated motif; no server or npm installation is needed. The Wasm module implements the numerical simulation; Jank and Slipstream run at build time, not in the browser. See [`web/README.md`](web/README.md) for the Emscripten/Zig investigation, scope and browser tests.
+Open **[`web/index.html`](web/index.html)** directly in a memory64/WebGL-capable browser. The offline page runs AOT-compiled Jank simulation arities in wasm64 with a patched collector, and renders Slipstream-generated contours with WebGL. See [`web/README.md`](web/README.md) for the runtime boundary, rebuild instructions and browser tests.
 
 ## FPS and benchmarking
 

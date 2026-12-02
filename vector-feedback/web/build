@@ -1,18 +1,47 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out=target/web
+out=$PWD/target/web
 mkdir -p "$out"
-"${JANK:-jank}" -I ../slipstream/vendor/SlugHorn --module-path src:../slipstream/src run web/assets.jank > "$out/assets.jsonl"
-"${CLANG:-clang}" --target=wasm32-unknown-unknown -O3 -ffreestanding -nostdlib \
-  -Wl,--no-entry,--export-memory,--allow-undefined,--strip-all web/model.c -o "$out/model.wasm"
+: "${JANK:=jank}" "${JANK_SRC:?matching Jank checkout}" "${INC:?packaged Jank headers}" "${GC_LIB:?patched wasm64 libgc.a}" "${GC_SRC:?patched collector source}"
+"$JANK" -I ../slipstream/vendor/SlugHorn --module-path src:../slipstream/src run web/assets.jank > "$out/assets.jsonl"
+gen=$(mktemp -d "$out/gen.XXXXXX")
+trap 'rm -rf "$gen"' EXIT
+"$JANK" -I "$PWD/web/aot" --target-dir "$gen" --module-path web/aot --output-target cpp compile-module plane-model
+cpp=$(find "$gen" -name plane_model.cpp -print -quit)
+python3 - "$cpp" >"$out/bindings.hpp" <<'PY'
+import re,sys
+src=open(sys.argv[1]).read()
+print('#include <jank/prelude.hpp>\nusing R=jank::runtime::object_ref;')
+constants=set()
+for macro,name in [('RESET','reset_model'),('CONTROL','control'),('ADVANCE','advance')]:
+    fn,=re.findall(r'extern "C" jank::runtime::object_ref (plane_model\$'+name+r'_\d+_0)\(',src)
+    print(f'#define {macro} {fn}\nextern "C" R {macro}(R);')
+    body=src.split(f'object_ref {fn}(',1)[1].split('\nextern "C"',1)[0]
+    if '->deref()' in body: raise ValueError(f'{fn} requires Var initialization')
+    constants.update(re.findall(r'\bconst_\d+\b',body))
+# Direct arity entry bypasses the namespace loader. Require every referenced
+# literal to be either native constexpr or the nil singleton initialized here.
+nils=[]
+for c in sorted(constants):
+    if f'auto constexpr {c}{{' in src: continue
+    if f'jank::runtime::obj::nil_ref {c}{{' not in src: raise ValueError(f'unhandled literal {c}')
+    nils.append(c)
+    print(f'namespace plane_model {{extern jank::runtime::obj::nil_ref {c};}}')
+print('inline void init_literals(){'+''.join(f'plane_model::{c}=jank::runtime::jank_nil;' for c in nils)+'}')
+PY
+src="$JANK_SRC/compiler+runtime/src/cpp/jank"
+em++ -m64 -DNDEBUG -flto -O2 -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination \
+  -std=c++20 -DIMMER_HAS_LIBGC=1 -DIMMER_TAGGED_NODE=0 -I"$INC" -Iweb/aot -I"$out" \
+  -Wno-return-type-c-linkage "$cpp" web/aot/host.cpp "$src"/{codegen/api,runtime/object,runtime/obj/{number,nil}}.cpp \
+  "$GC_SRC/gc_badalc.cc" "$GC_LIB" -sEXPORTED_FUNCTIONS=_reset,_control,_advance,_seconds,_depth,_origin,_matrices,_isPaused,_collect \
+  -sEXPORTED_RUNTIME_METHODS=HEAPF64 -sMODULARIZE -sEXPORT_NAME=createPlane -sENVIRONMENT=web,node -sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0 -o "$out/plane.cjs"
 python3 - <<'PY'
-import json, base64
+import json
 from pathlib import Path
-out = Path('target/web')
-motif, witness = map(json.loads, (out/'assets.jsonl').read_text().splitlines())
+out=Path('target/web')
+motif,witness=map(json.loads,(out/'assets.jsonl').read_text().splitlines())
 (out/'witness.json').write_text(json.dumps(witness))
-page = Path('web/page.html.in').read_text().replace('__WEBGL__',Path('web/webgl.js').read_text()).replace('__MOTIF__',json.dumps(motif)).replace('__WASM__',base64.b64encode((out/'model.wasm').read_bytes()).decode())
+page=Path('web/page.html.in').read_text().replace('__MODULE__',(out/'plane.cjs').read_text()).replace('__WEBGL__',Path('web/webgl.js').read_text()).replace('__MOTIF__',json.dumps(motif))
 Path('web/index.html').write_text(page)
 PY
-printf 'Built web/index.html (%s bytes)\n' "$(wc -c < web/index.html)"
