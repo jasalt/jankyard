@@ -23,14 +23,12 @@ boundary in its README.
 |---|---|---|
 | The class list, and constructing a class by name | `reflect.hpp`: `GLIMMER_QT_CLASSES`, `create_class` | **Hard limit.** Qt can't construct a widget from its name: `QMetaObject::newInstance` needs `Q_INVOKABLE` constructors, which widgets don't have. And jank types aren't first-class values ("there is no runtime reflection", [book](https://book.jank-lang.org/reference/error/analyze/invalid-cpp-type-position.html)), so each class has to be named in code. That code could be jank calling a `make<T>()` template once the next row is fixed. |
 | Plain `new` for objects Qt owns | `bridge.hpp`: `app`, `holder`, `box`, `scroll`, `spacer`, `group`, `grid`, `form`, `window`; `reflect.hpp`: `create_class` | **Not yet in jank.** `cpp/new` allocates on jank's GC heap ("all values allocated via `cpp/new` are tracked by jank's GC", [book](https://book.jank-lang.org/dev/ir.html)). Qt deletes its children with a plain `delete`, so it needs memory the GC doesn't own. Explicit template arguments for free functions (draft [`explicit-function-template-args`](upstream-issues/2026-12-02-jank-explicit-function-template-args/)) would let jank call one `make<T>()`. |
-| Deleting the window | `bridge.hpp`: `destroy_window` | **Not yet in jank.** `cpp/delete` frees only `cpp/new` allocations ([book](https://book.jank-lang.org/dev/ir.html)). |
+| Deleting the window; freeing the layout items of a form row taken out | `bridge.hpp`: `destroy_window`, `form_take` | **Not yet in jank.** `cpp/delete` frees only `cpp/new` allocations ([book](https://book.jank-lang.org/dev/ir.html)): it calls `GC_free`. Qt allocated these with plain `new`. |
 | The generic signal receiver | `reflect.hpp`: `receiver` (a `QObject` overriding `qt_metacall`) | **Not yet in jank.** "There isn't yet a way to define new types using jank's syntax" ([book](https://book.jank-lang.org/cpp-interop/native-types.html)). [#1069](https://github.com/jank-lang/jank/issues/1069) `cpp/struct` is a start, but this needs inheritance and a virtual override. |
 | Callables Qt calls: the destroyed hook, queued work, timers | `bridge.hpp`: `track`, `post`, `call_var`, `dispatch` | **Not yet in jank.** A jank fn can't be made a C++ lambda or function pointer (same as the row above). They hold ids, not jank objects (see glimmer-qt's README). |
 | The exception guard around every call from Qt | `bridge.hpp`: `guard`, `handled`, `pending_exception`, `rethrow_pending` | **Not yet in jank.** It wraps the C++ callables above. A jank catch-all binds nil (draft [`catch-default-binds-nil`](upstream-issues/2026-12-02-jank-catch-default-binds-nil/)), and jank code throws three kinds of exception ([#1029](https://github.com/jank-lang/jank/issues/1029)). |
-| Child operations of boxes, splitters, stacks, tabs, forms and grids; a tab's or form row's label; combo items; the scroll area's inner layout | `bridge.hpp`: `append` … `remove`, `*_insert`, `*_index`, `*_move`, `detach`, `form_*`, `grid_add`, `set_tab_label`, `set_form_label`, `set_cell`, `combo_clear`, `combo_add`, `layout`, `any_layout` | **Not yet in jank.** Each needs the concrete class (`QBoxLayout::insertWidget`, `QSplitter`, `QComboBox`, …), but jank refuses base-to-derived casts (draft [`cpp-cast-downcast`](upstream-issues/2026-12-02-jank-cpp-cast-downcast/)), and `qobject_cast<T>` needs explicit template arguments (draft above). Adding, removing and replacing through `QLayout` works from jank (validated), but stays beside the reorder that can't. |
 | `QString` to and from jank strings | `bridge.hpp`: `str`, `qstr` | **Not yet in jank.** A jank fn can't take or return a `QString` ([book](https://book.jank-lang.org/cpp-interop/native-values.html), [#47](https://github.com/jank-lang/jank/issues/47)). These one-liners keep call sites short. |
 | Reading a class's properties and signals, writing by name, `QVariant` to jank | `reflect.hpp`: `prop_*`, `read_prop`, `write_*`, `method_count`, `signal_name`, `to_jank` | **Not yet in jank.** Every call works from jank (validated: a property's name, a write by name, a `typeId` against `QMetaType::Bool`). But `QVariant`, `QMetaProperty` and `QMetaMethod` can't cross jank fn boundaries ([#47](https://github.com/jank-lang/jank/issues/47)), so the jank version would be macros or one long fn. The specs built from these are jank (`reflect.jank`). |
-| Test automation | `automation.hpp` | **Not yet in jank.** Type checks and typed actions downcast (as above). Test-only. |
 | Walking a sorted map from a key | glimmer `core.jank`: `glimmer_sorted_entry` (`cpp/raw`) | **Not yet in jank.** `subseq` and `rsubseq` are `TODO`s in jank's `clojure.core`. Sorted maps copy on every `assoc` ([#354](https://github.com/jank-lang/jank/issues/354)), which is also glimmer's one failing perf test. |
 
 No code is in C++ for performance.
@@ -54,18 +52,13 @@ Both measured under the JIT on 2026-12-02. Neither justified keeping code in C++
 | Layout padding and spacing | `bridge.hpp`: `set_padding`, `set_spacing` | `28056f7` |
 | Polling a timed `deref` | glimmer `ratom.jank`: `cpp/raw` sleep helper | `0689dcb` |
 | Font size and weight, size policies, text colour (with `cpp/unsafe-cast` for the enums, and a copy of the `const QPalette &`) | `bridge.hpp`: `set_font`, `set_expand`, `set_color` | `7e29e89` (checks `707ebcc`) |
+| Child operations of boxes, splitters, stacks, tabs, forms and grids; tab, form-row and cell labels; combo items; a scroll area's inner layout. Downcasts go through `qobject-cast` (`widget.jank`): jank can call the member template `QVariant::value<T *>()`, which checks the class as `qobject_cast` does. | `bridge.hpp`: `append` … `remove`, `*_index`, `*_insert`, `*_move`, `detach`, `grid_add`, `set_tab_label`, `set_form_label`, `set_cell`, `combo_clear`, `combo_add`, `layout`, `any_layout` | `12af871` |
+| Test automation, with the same downcasts | `automation.hpp` | `f4d5d6d` (the header's deletion went in with another session's `4fc39be`) |
 
 ## To validate and implement in jank
 
 Each item: what to do, and what it waits on.
 
-- [ ] **Typed pointers from constructors**, to do container operations without
-  downcasts. A constructor returning `QSplitter*`, boxed as such and upcast for
-  `:ptr`, would let the splitter, stack, tabs and combo operations move to jank.
-  Validate: does `cpp/box`/`cpp/unbox` keep a `QSplitter*`, and does jank upcast
-  it to `QWidget*`?
-- [ ] **Box add, remove and replace through `QLayout`.** Validated. Move them
-  once reorder can (needs `QBoxLayout`, so the downcast draft or the item above).
 - [ ] **Queued work and timers through the receiver.** A `QTimer` connected by
   name and started with `QMetaObject::invokeMethod(timer, "start")` would
   remove `post`'s lambdas. Validate thread safety from a worker thread.
@@ -76,8 +69,13 @@ Each item: what to do, and what it waits on.
 - [ ] **`subseq`/`rsubseq`** once jank ports them: drop `glimmer_sorted_entry`.
 - [ ] **The class list as jank code** calling `make<T>()`, once explicit
   template arguments and memory the GC doesn't own are available.
-- [ ] **Automation without downcasts:** `QObject::inherits` for the type
-  checks, `invokeMethod` for actions that are slots (`click`, `setText`).
+- [ ] **Drop the workarounds for jank bugs** once they're fixed:
+  - `box-children` unboxes every widget first, for
+    [`aot-unbox-after-let`](upstream-issues/2026-12-02-jank-aot-unbox-after-let/).
+  - `automation/cell` binds its out parameters with `(cpp/int 0)`, for
+    [`vector-of-native-locals`](upstream-issues/2026-12-02-jank-vector-of-native-locals/).
+  - `findChild` and `findChildren` get every argument, for
+    [`member-template-default-args`](upstream-issues/2026-12-02-jank-member-template-default-args/).
 - [ ] Watch upstream: [#1069](https://github.com/jank-lang/jank/issues/1069),
   [#47](https://github.com/jank-lang/jank/issues/47),
   [#1029](https://github.com/jank-lang/jank/issues/1029),
