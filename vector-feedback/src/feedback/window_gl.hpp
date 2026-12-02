@@ -320,6 +320,12 @@ protected:
     texBand = uploadTexture(band);
     buildGeometry();
     rebuildProgram();
+    // Surface the actual GL vendor/renderer: a software fallback (llvmpipe)
+    // makes the per-tail fragment hook unusably slow, unlike a real GPU.
+    {
+      const char *renderer = (const char *)f->glGetString(GL_RENDERER);
+      std::fprintf(stderr, "feedback GL renderer: %s\n", renderer ? renderer : "unknown");
+    }
   }
 
   void paintGL() override {
