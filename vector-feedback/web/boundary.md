@@ -2,8 +2,8 @@
 
 * **Browser Wasm:** the Jank-emitted arities in `aot/plane_model.jank` implement controls, clock, camera transform, ring rotation and matrix multiplication. The code targets native scalar operations via Jank C++ interop. Its macros expand during host compilation, not in the page.
 * **Target C++:** `aot/state.hpp` defines one static pointer-free model struct; `aot/host.cpp` initializes patched wasm64 BDWGC and calls the generated arities directly. Matching Jank runtime sources and whole-program optimization supply the needed object operations. This is not a JIT or a port of the general namespace loader. The build binds generated entry point names and initializes the used nil literal; scalar literals are native compile-time constants. New Var dependencies or nontrivial constants need real initialization support, not dummy stubs.
-* **Browser graphics:** JavaScript binds Wasm matrix data to WebGL and forwards events/animation timestamps. Shaders do projection, clipping and color. The previous Canvas path and C simulator are gone. Jolt uses Chez and Slipstream/WebGL; this renderer instead draws Slipstream-generated contour line segments, not Jolt’s fragment distance fields.
-* **Host only:** Slipstream contour generation, macro expansion, native reference model and parity witness. The desktop map-based `feedback.model` is not loaded into the browser.
+* **Browser graphics:** JavaScript uploads the Slug mesh and band/curve textures to WebGL2, binds the Wasm history matrices as uniforms and forwards events/animation timestamps. The fragment shader composes Slug coverage with the generated picture-plane hook, which projects the frame motif through each history matrix and shades the trail. The shape is the desktop `--gl` window’s; the hook repeats its shader logic, but `web/build` generates it separately for a fixed 48 frames.
+* **Host only:** Slipstream/Slug asset export, shader hook generation, macro expansion, native reference model and parity witness. The desktop map-based `feedback.model` is not loaded into the browser.
 
 ## Why this scope
 
