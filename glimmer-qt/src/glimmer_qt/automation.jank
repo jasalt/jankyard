@@ -60,6 +60,19 @@
   [id]
   (with-widget [w id] [(cpp/glimmer_qt.expands w true) (cpp/glimmer_qt.expands w false)]))
 (defn child-count [id] (with-widget [w id] (cpp/glimmer_qt.children_of w)))
+(defn child-ids
+  "The :id of each child of a container, in its order: tabs, a splitter, a
+  stack, a form, or a box or grid's layout order."
+  [id]
+  (with-widget [w id] (cpp/glimmer_qt.child_ids w)))
+(defn labels
+  "The tab labels of tabs, or the row labels of a form, in order."
+  [id]
+  (with-widget [w id] (cpp/glimmer_qt.labels_of w)))
+(defn cell
+  "[row column row-span column-span] of a widget in a grid."
+  [id]
+  (with-widget [w id] (cpp/glimmer_qt.cell_of w)))
 (defn property
   "Q_PROPERTY `qt-name` (e.g. \"value\") of a widget: an enum's as its key
   names, nil when it has no such property."

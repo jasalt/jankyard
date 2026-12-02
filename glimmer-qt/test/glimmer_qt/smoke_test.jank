@@ -2,7 +2,8 @@
   "Drives each example in a real Qt event loop: clicks, typing and Enter go
   through Qt's signals, and assertions read the widgets back. Headless with
   QT_QPA_PLATFORM=offscreen. Build and run with ./run-tests."
-  (:require [glimmer.core :as ui]
+  (:require [clojure.string :as str]
+            [glimmer.core :as ui]
             [glimmer.ratom :as r]
             [glimmer-qt.core :as qt]
             [glimmer-qt.widget :as w]
@@ -253,6 +254,60 @@
            #(check ":visible false hides it" false (a/property "flat" "visible"))
            #(reset! hidden? false)
            #(check "dropping :visible shows the widget again" true (a/property "flat" "visible"))]))
+
+  ;; containers with child operations of their own
+  (let [order (r/atom [:a :b :c]) label-b (r/atom "B") b-tag (r/atom :label)
+        cells (r/atom {:x [0 0] :y [0 1]}) page (r/atom 1)
+        ids (fn [id] [(a/child-ids id) (a/labels id)])]
+    (app! "containers"
+          (fn []
+            ;; read outside the (for ...): its body runs after the render, untracked
+            (let [b-tag @b-tag label-b @label-b]
+              [:vbox {}
+               [:tabs {:id "tabs"}
+                (for [k @order]
+                  [(if (= k :b) b-tag :label)
+                   {:key k :id (str "tab-" (name k)) :label (name k)
+                    :tab-label (if (= k :b) label-b (str/upper-case (name k)))}])]
+               [:splitter {:id "split"}
+                (for [k @order] [:label {:key k :id (str "split-" (name k)) :label (name k)}])]
+               [:stack {:id "stack" :current-index @page}
+                (for [k @order] [:label {:key k :id (str "page-" (name k)) :label (name k)}])]
+               [:form {:id "form"}
+                (for [k @order] [:entry {:key k :id (str "field-" (name k)) :form-label (str (name k) ":")}])]
+               [:grid {:id "grid"}
+                (for [[k [row column]] @cells]
+                  [:label {:key k :id (str "cell-" (name k)) :label (name k) :row row :column column}])]
+               [:group {:id "group" :title "Group"} [:label {:id "in-group" :label "inside"}]]
+               [:qt/QTabWidget {:id "qt-tabs"} [:label {:id "qt-page" :label "p" :tab-label "P"}]]]))
+          [#(check "tabs: pages and labels in order" [["tab-a" "tab-b" "tab-c"] ["A" "B" "C"]] (ids "tabs"))
+           #(check "a stack shows the page :current-index gives, once it exists" 1
+                   (a/property "stack" "currentIndex"))
+           #(reset! order [:c :a :b])
+           #(check "tabs follow a keyed reorder" [["tab-c" "tab-a" "tab-b"] ["C" "A" "B"]] (ids "tabs"))
+           #(check "so do a splitter and a stack" [["split-c" "split-a" "split-b"] ["page-c" "page-a" "page-b"]]
+                   [(a/child-ids "split") (a/child-ids "stack")])
+           #(check "and a form, labels with their fields" [["field-c" "field-a" "field-b"] ["c:" "a:" "b:"]]
+                   (ids "form"))
+           #(check "the stack keeps showing index 1" 1 (a/property "stack" "currentIndex"))
+           #(reset! label-b "Bee")
+           #(check "a :tab-label change relabels its tab" ["C" "A" "Bee"] (a/labels "tabs"))
+           #(reset! b-tag :button)
+           #(check "a page replaced by another tag keeps its place and label"
+                   [["tab-c" "tab-a" "tab-b"] ["C" "A" "Bee"]] (ids "tabs"))
+           #(reset! order [:c :b])
+           #(check "removing a page removes its tab" [["tab-c" "tab-b"] ["C" "Bee"]] (ids "tabs"))
+           #(check "removing a field removes its label" [["field-c" "field-b"] ["c:" "b:"]] (ids "form"))
+           #(check "a splitter and a stack drop it too" [["split-c" "split-b"] ["page-c" "page-b"]]
+                   [(a/child-ids "split") (a/child-ids "stack")])
+           #(reset! page 0)
+           #(check ":current-index changes the page" 0 (a/property "stack" "currentIndex"))
+           #(check "grid cells" [[0 0 1 1] [0 1 1 1]] [(a/cell "cell-x") (a/cell "cell-y")])
+           #(reset! cells {:x [1 0] :y [0 1]})
+           #(check "a :row change moves the widget" [1 0 1 1] (a/cell "cell-x"))
+           #(check "a group box holds a box" [["in-group"] "Group"]
+                   [(a/child-ids "group") (a/property "group" "title")])
+           #(check ":qt/ tab widgets hold pages too" [["qt-page"] ["P"]] (ids "qt-tabs"))]))
 
   ;; :qt/ tags: class, props and signals from Qt's meta-objects
   (let [minutes (r/atom 25) changes (atom []) suffix? (r/atom true) vertical? (r/atom false)]

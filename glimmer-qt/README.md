@@ -69,6 +69,12 @@ test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 |---|---|---|
 | `:vbox`, `:hbox` | `:spacing` `:padding` | |
 | `:scroll` | `:spacing` `:padding` (children stack at the top, scrolling) | |
+| `:group` | `:title` `:spacing` `:padding` (a group box around a vertical box) | |
+| `:tabs` | `:current-index` (children are pages, labelled by their `:tab-label`) | |
+| `:stack` | `:current-index` (shows one child at a time) | |
+| `:splitter` | `:orientation` (`:horizontal`, `:vertical`) | |
+| `:grid` | `:spacing` `:padding` (children go in the cell their `:row` and `:column` give) | |
+| `:form` | `:spacing` `:padding` (children are fields, labelled by their `:form-label`) | |
 | `:label` | `:label` `:wrap` | |
 | `:button` | `:label` `:highlighted` | `:on-click` () |
 | `:entry` | `:text` `:placeholder` | `:on-change` (text), `:on-activate` () |
@@ -81,7 +87,9 @@ test/glimmer_qt/smoke_test.jank drives all three examples in a real event loop
 Every tag also takes `:id` (Qt's objectName), `:tooltip`, `:sensitive`,
 `:visible`, `:min-width`, `:min-height`, `:hexpand`, `:vexpand`, `:font-size`,
 `:font-weight`, `:color` and `:style` (a Qt style sheet, e.g.
-`"background: #222; border-radius: 6px"`). And every tag takes its class's
+`"background: #222; border-radius: 6px"`), and where it goes in its container:
+`:tab-label`, `:form-label`, `:row`, `:column`, `:row-span` and
+`:column-span`. And every tag takes its class's
 properties and signals too (see `:qt/` tags below): `[:entry {:max-length 3
 :on-text-changed f}]`, `[:button {:label "OK" :flat true}]`. An unknown tag,
 prop or event throws. A prop a render drops goes back to its class's default;
@@ -132,10 +140,15 @@ Behaviour:
   `(w/ptr w)` gives a widget's `QWidget*`. An event's fn connects the signal
   once: `(glimmer-qt.reflect/connector "signalName" nargs)`, or C++ that calls
   `glimmer_qt::dispatch(wid, event, args...)` with `(:wid w)`, `(name event)`
-  and the boxed arguments. A `:container?` widget must have a
-  `QBoxLayout`, which holds its children, or be a `QScrollArea` around a widget
-  that has one; other kinds of container (a grid, tabs) need their own child
-  operations first.
+  and the boxed arguments.
+- **Containers bring their own child operations.** A spec's `:children` is
+  `{:append :remove :replace :reorder}`, functions of the parent and child
+  widget maps. `w/box-children` serves a widget with a `QBoxLayout`
+  (`:container? true` is short for it), and `w/indexed-children` makes the four
+  from a container's index, insert and move, as `:tabs`, `:stack`,
+  `:splitter` and `:form` are made. A removed child leaves its container at
+  once. A stack or tabs keeps showing the page `:current-index` gives as pages
+  come, go and move.
 
 `ui/run` options: `:title`, `:width`, `:height`, `:on-ready` (a thunk run on the
 GUI thread once the window shows), `:auto-quit-ms` and `:on-error`. The app
@@ -166,8 +179,10 @@ Booleans, numbers and strings pass as they are, an enum as a keyword
 A handler gets the signal's arguments: numbers, booleans and strings as they
 are, anything else as its string. A dropped prop goes back to the class's
 default, and render writes don't re-enter handlers. The tags take the common
-props too (`:id`, `:style`, ...). They are leaves: no children. A class
-needs a line in `reflect.hpp`, since Qt can't construct a widget from its name.
+props too (`:id`, `:style`, ...). `:qt/QTabWidget`, `:qt/QStackedWidget` and
+`:qt/QSplitter` hold children as `:tabs`, `:stack` and `:splitter` do; the
+other classes are leaves. A class needs a line in `reflect.hpp`, since Qt
+can't construct a widget from its name.
 
 ## Build and run
 
@@ -189,13 +204,15 @@ uses `QT_QPA_PLATFORM=offscreen` unless the variable is already set:
 DISPLAY=:99 QT_QPA_PLATFORM=xcb ./run-tests     # e.g. under Xvfb
 ```
 
-Status: 93 of 93 smoke assertions pass on `offscreen`, AOT-built against the
+Status: 110 of 110 smoke assertions pass on `offscreen`, AOT-built against the
 system Qt and under the JIT with devenv's Qt. Besides the examples, the smoke
 test covers handlers that come and go, range props, prop resets, failed
 creation, exceptions from handlers with and without `:on-error`, curated tags
 taking their class's properties and signals, handlers after a collection and
-after their container is removed, `:qt/` tags, scheduling across runs, style
-sheets, combos, scrolling lists and typing mid-text.
+after their container is removed, tabs, splitters, stacks, forms, grids and
+group boxes under keyed reorders, replacements and removals, `:qt/` tags,
+scheduling across runs, style sheets, combos, scrolling lists and typing
+mid-text.
 The counter idles at about 66 MB RSS (13 MB binary).
 
 ### Nix-built jank on a non-Nix distro

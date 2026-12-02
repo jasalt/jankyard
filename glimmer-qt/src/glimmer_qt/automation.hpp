@@ -135,6 +135,60 @@ namespace glimmer_qt
     return user_write(w, name, QVariant{ qstr(v) });
   }
 
+  /* The :id of each child of container w, in the container's order. */
+  inline object_ref child_ids(QWidget * const w)
+  {
+    using namespace jank::runtime;
+    detail::native_persistent_vector ids;
+    auto const add{ [&](QWidget * const c) {
+      if(c) ids = ids.push_back(str(c->objectName()));
+    } };
+    if(auto * const t = qobject_cast<QTabWidget *>(w))
+      for(int i{}; i < t->count(); ++i) add(t->widget(i));
+    else if(auto * const s = qobject_cast<QSplitter *>(w))
+      for(int i{}; i < s->count(); ++i) add(s->widget(i));
+    else if(auto * const s = qobject_cast<QStackedWidget *>(w))
+      for(int i{}; i < s->count(); ++i) add(s->widget(i));
+    else if(auto * const f = qobject_cast<QFormLayout *>(any_layout(w)))
+      for(int r{}; r < f->rowCount(); ++r)
+      {
+        if(auto * const item = f->itemAt(r, QFormLayout::FieldRole)) add(item->widget());
+      }
+    else if(auto * const l = any_layout(w))
+      for(int i{}; i < l->count(); ++i) add(l->itemAt(i)->widget());
+    return make_box<obj::persistent_vector>(ids);
+  }
+
+  /* Tabs' labels, or a form's, in order. */
+  inline object_ref labels_of(QWidget * const w)
+  {
+    using namespace jank::runtime;
+    detail::native_persistent_vector labels;
+    if(auto * const t = qobject_cast<QTabWidget *>(w))
+      for(int i{}; i < t->count(); ++i) labels = labels.push_back(str(t->tabText(i)));
+    else if(auto * const f = qobject_cast<QFormLayout *>(any_layout(w)))
+      for(int r{}; r < f->rowCount(); ++r)
+      {
+        auto * const item{ f->itemAt(r, QFormLayout::LabelRole) };
+        auto * const label{ item ? qobject_cast<QLabel *>(item->widget()) : nullptr };
+        labels = labels.push_back(label ? str(label->text()) : jank_nil);
+      }
+    return make_box<obj::persistent_vector>(labels);
+  }
+
+  /* [row column row-span column-span] of a widget in a grid, or nil. */
+  inline object_ref cell_of(QWidget * const w)
+  {
+    using namespace jank::runtime;
+    auto * const p{ w->parentWidget() };
+    auto * const g{ p ? qobject_cast<QGridLayout *>(p->layout()) : nullptr };
+    if(!g) return jank_nil;
+    int r{}, c{}, rs{}, cs{};
+    g->getItemPosition(g->indexOf(w), &r, &c, &rs, &cs);
+    return make_box<obj::persistent_vector>(
+      detail::native_persistent_vector{ make_box(r), make_box(c), make_box(rs), make_box(cs) });
+  }
+
   inline int children_of(QWidget * const w)
   {
     auto * const l{ layout(w) };

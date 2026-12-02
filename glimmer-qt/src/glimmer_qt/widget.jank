@@ -68,10 +68,18 @@
    :vexpand [#(cpp/glimmer_qt.set_expand (ptr %1) false (boolean %2)) false]
    :font-size [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_size" (cpp/cast cpp/int %2)) 0]
    :font-weight [#(cpp/glimmer_qt.set_font (ptr %1) "_glimmer_font_weight" (cpp/cast cpp/int %2)) 0]
-   :color [#(cpp/glimmer_qt.set_color (ptr %1) (str %2)) ""]})
+   :color [#(cpp/glimmer_qt.set_color (ptr %1) (str %2)) ""]
+   ;; where the widget goes in its container: tabs, a form, a grid
+   :tab-label [#(cpp/glimmer_qt.set_tab_label (ptr %1) (str %2)) ""]
+   :form-label [#(cpp/glimmer_qt.set_form_label (ptr %1) (str %2)) ""]
+   :row [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_row" (cpp/cast cpp/int %2)) 0]
+   :column [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_column" (cpp/cast cpp/int %2)) 0]
+   :row-span [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_row_span" (cpp/cast cpp/int %2)) 1]
+   :column-span [#(cpp/glimmer_qt.set_cell (ptr %1) "_glimmer_column_span" (cpp/cast cpp/int %2)) 1]})
 
 (def ^:private boxes
-  {:spacing [#(.setSpacing (cpp/glimmer_qt.layout (ptr %1)) (cpp/cast cpp/int %2)) 0]
+  "The props of a container with a layout."
+  {:spacing [#(cpp/glimmer_qt.set_spacing (ptr %1) (cpp/cast cpp/int %2)) 0]
    :padding [#(cpp/glimmer_qt.set_padding (ptr %1) (cpp/cast cpp/int %2)) 0]})
 
 (defn- entry-text!
@@ -104,25 +112,91 @@
     (cpp/glimmer_qt.write_str (cpp/unbox (:* cpp/QWidget) b) "orientation" "Horizontal")
     b))
 
+;; --- children ----------------------------------------------------------------
+;; A container's spec has :children: {:append (fn [parent child]), :remove (fn
+;; [parent child]), :replace (fn [parent old new]), :reorder (fn [parent child
+;; sibling])}, which moves child right after sibling, or first for nil.
+
+(def box-children
+  "The child operations of a container whose children sit in a QBoxLayout (or
+  a QScrollArea around a widget with one)."
+  {:append #(cpp/glimmer_qt.append (ptr %1) (ptr %2))
+   :remove #(cpp/glimmer_qt.remove (ptr %1) (ptr %2))
+   :replace #(cpp/glimmer_qt.replace (ptr %1) (ptr %2) (ptr %3))
+   :reorder (fn [parent child sibling]
+              (cpp/glimmer_qt.reorder (ptr parent) (ptr child)
+                                      (if sibling (ptr sibling) (cpp/unsafe-cast (:* cpp/QWidget) cpp/nullptr))))})
+
+(defn indexed-children
+  "The child operations of a container that holds its children by position:
+  (index parent child) gives a child's, (insert parent child i) puts a new one
+  at i, or last for -1, and (move parent child i) moves one it holds so it ends
+  up at i."
+  [index insert move]
+  {:append #(insert %1 %2 -1)
+   :remove #(cpp/glimmer_qt.detach (ptr %1) (ptr %2))
+   :replace (fn [parent old new]
+              (let [i (index parent old)]
+                (cpp/glimmer_qt.detach (ptr parent) (ptr old))
+                (insert parent new i)))
+   :reorder (fn [parent child sibling]
+              (let [from (index parent child)
+                    to (if sibling
+                         (let [s (index parent sibling)] (if (< from s) s (inc s)))
+                         0)]
+                (when-not (= from to)
+                  (move parent child to))))})
+
+(def ^:private splitter-children
+  (indexed-children #(cpp/glimmer_qt.splitter_index (ptr %1) (ptr %2))
+                    #(cpp/glimmer_qt.splitter_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
+                    #(cpp/glimmer_qt.splitter_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))))
+
+(def ^:private stack-children
+  (indexed-children #(cpp/glimmer_qt.stack_index (ptr %1) (ptr %2))
+                    #(cpp/glimmer_qt.stack_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
+                    #(cpp/glimmer_qt.stack_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3))))
+
+(def ^:private tab-children
+  (indexed-children #(cpp/glimmer_qt.tabs_index (ptr %1) (ptr %2))
+                    #(cpp/glimmer_qt.tabs_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
+                    #(cpp/glimmer_qt.tabs_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3))))
+
+(def ^:private form-children
+  (assoc (indexed-children #(cpp/glimmer_qt.form_index (ptr %1) (ptr %2))
+                           #(cpp/glimmer_qt.form_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
+                           #(cpp/glimmer_qt.form_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3)))
+         ;; a row's label goes with it
+         :remove #(cpp/glimmer_qt.form_remove (ptr %1) (ptr %2))))
+
+(def ^:private grid-children
+  "Each child sits in the cell its :row and :column give, so order is moot."
+  {:append #(cpp/glimmer_qt.grid_add (ptr %1) (ptr %2))
+   :remove #(cpp/glimmer_qt.detach (ptr %1) (ptr %2))
+   :replace (fn [parent old new]
+              (cpp/glimmer_qt.detach (ptr parent) (ptr old))
+              (cpp/glimmer_qt.grid_add (ptr parent) (ptr new)))
+   :reorder (fn [_ _ _])})
+
 ;; tag -> spec, or a delay of one: {:ctor (fn [] boxed QWidget*),
 ;; :props {key [setter default]}, :events {key connect-fn}, :together [key ...],
-;; :container? bool}
+;; :children {op fn}}
 (defonce ^:private registry (atom {}))
 
 (defn register!
   "Add or replace the spec for `tag`: {:ctor (fn [] boxed QWidget*) :props {k
-  [setter default]} :events {:on-x (fn [widget event])} :container? bool}, or a
-  delay of one, made on first use. A setter is (fn [widget value]) and `ptr`
+  [setter default]} :events {:on-x (fn [widget event])} :children {op fn}}, or
+  a delay of one, made on first use. A setter is (fn [widget value]) and `ptr`
   gives a widget's QWidget*. An event's fn connects the Qt signal, once, the
   first time a render gives the event a handler (see glimmer-qt.reflect/
   connector, or have C++ call glimmer_qt::dispatch with (:wid widget), (name
   event) and the signal's arguments, boxed). Props whose setters interact, like
   a range and the value it clamps, can be listed in :together: they are applied
   after the others, in that order, and all of them whenever one changes.
-  Children are added, moved and removed through the widget's layout, so a
-  :container? widget must have a QBoxLayout (or be a QScrollArea around a
-  widget with one). The registry is open, so an app can add widgets of its
-  own, also from a running REPL."
+  A container has :children, its child operations (see box-children and
+  indexed-children); :container? true is short for :children box-children.
+  The registry is open, so an app can add widgets of its own, also from a
+  running REPL."
   [tag spec]
   (swap! registry assoc tag spec)
   tag)
@@ -131,8 +205,8 @@
   "A delay of the spec for a widget of Qt class `class-name`, with `extra` on
   top of what glimmer-qt.reflect reads: :props {key [setter default] or the key
   of a property of the class}, :events {key [signal nargs]}, where the handler
-  gets the signal's first nargs arguments, and :ctor, :together and
-  :container? as register! takes them. The common props are included. A delay
+  gets the signal's first nargs arguments, and :ctor, :together and :children
+  as register! takes them. The common props are included. A delay
   of nil when reflect.hpp doesn't list the class."
   [class-name extra]
   (delay
@@ -152,9 +226,25 @@
                                (into {} (map (fn [[k [signal nargs]]] [k (reflect/connector signal nargs)]))
                                      (:events extra)))})))))
 
-(register! :vbox (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.box true)) :props boxes :container? true}))
-(register! :hbox (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.box false)) :props boxes :container? true}))
-(register! :scroll (curate "QScrollArea" {:ctor #(cpp/box (cpp/glimmer_qt.scroll)) :props boxes :container? true}))
+(register! :vbox (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.box true)) :props boxes
+                                    :children box-children}))
+(register! :hbox (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.box false)) :props boxes
+                                    :children box-children}))
+(register! :scroll (curate "QScrollArea" {:ctor #(cpp/box (cpp/glimmer_qt.scroll)) :props boxes
+                                          :children box-children}))
+(register! :group (curate "QGroupBox" {:ctor #(cpp/box (cpp/glimmer_qt.group)) :props boxes
+                                       :children box-children}))
+(register! :grid (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.grid)) :props boxes
+                                    :children grid-children}))
+(register! :form (curate "QWidget" {:ctor #(cpp/box (cpp/glimmer_qt.form)) :props boxes
+                                    :children form-children}))
+(def ^:private paged
+  "A stack's or tabs' current page, by index, kept as the pages come and go."
+  {:current-index [#(cpp/glimmer_qt.set_current (ptr %1) (cpp/cast cpp/int %2)) 0]})
+
+(register! :tabs (curate "QTabWidget" {:props paged :children tab-children}))
+(register! :splitter (curate "QSplitter" {:children splitter-children}))
+(register! :stack (curate "QStackedWidget" {:props paged :children stack-children}))
 (register! :label (curate "QLabel" {:props {:label :text :wrap :word-wrap}}))
 (register! :button (curate "QPushButton" {:props {:label :text :highlighted :default}
                                           :events {:on-click ["clicked" 0]}}))
@@ -191,8 +281,16 @@
       (register! tag spec)
       spec)))
 
-;; Any class reflect.hpp lists, by its name: [:qt/QSpinBox {...}]
-(register-namespace! "qt" (fn [tag] @(curate (name tag) {})))
+;; Any class reflect.hpp lists, by its name: [:qt/QSpinBox {...}]. The ones
+;; that hold children by position take them, as the curated containers do.
+(def ^:private class-extras
+  {"QSplitter" {:children splitter-children}
+   "QStackedWidget" {:props paged :children stack-children}
+   "QTabWidget" {:props paged :children tab-children}})
+
+(register-namespace! "qt" (fn [tag]
+                            (let [n (name tag)]
+                              @(curate n (get class-extras n {})))))
 
 (defn- spec! [tag]
   (let [s (get @registry tag)]
@@ -282,26 +380,27 @@
                         (into changes (for [k together] [k (prop-or-default k)]))
                         changes))))
 
-(defn- container! [tag]
-  (when-not (or (= :window tag) (:container? (spec! tag)))
-    (throw (ex-info (str "glimmer-qt: " tag " cannot hold children") {:tag tag}))))
+(defn- children
+  "The child operations of a `tag` container. The window is a box."
+  [tag]
+  (if (= :window tag)
+    box-children
+    (let [spec (spec! tag)]
+      (or (:children spec)
+          (when (:container? spec) box-children)
+          (throw (ex-info (str "glimmer-qt: " tag " cannot hold children") {:tag tag}))))))
 
 (defn append-child! [parent-tag parent child]
-  (container! parent-tag)
-  (cpp/glimmer_qt.append (ptr parent) (ptr child)))
+  ((:append (children parent-tag)) parent child))
 
 (defn remove-child! [parent-tag parent child]
-  (container! parent-tag)
-  (cpp/glimmer_qt.remove (ptr parent) (ptr child)))
+  ((:remove (children parent-tag)) parent child))
 
 (defn replace-child! [parent-tag parent old new]
-  (container! parent-tag)
-  (cpp/glimmer_qt.replace (ptr parent) (ptr old) (ptr new)))
+  ((:replace (children parent-tag)) parent old new))
 
 (defn reorder-child! [parent-tag parent child sibling]
-  (container! parent-tag)
-  (cpp/glimmer_qt.reorder (ptr parent) (ptr child)
-                          (if sibling (ptr sibling) (cpp/unsafe-cast (:* cpp/QWidget) cpp/nullptr))))
+  ((:reorder (children parent-tag)) parent child sibling))
 
 (defn dispose! [w]
   (.deleteLater (ptr w)))
