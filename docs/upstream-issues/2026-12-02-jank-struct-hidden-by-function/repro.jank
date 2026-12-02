@@ -1,0 +1,26 @@
+;; POSIX has structs named like functions: struct stat and stat(), struct
+;; sigaction and sigaction(). C++ names the struct with its tag keyword; jank
+;; finds the function, and an alias doesn't help.
+(ns repro
+  (:include "sys/stat.h" "signal.h"))
+
+(cpp/raw "
+/* The same in C++: compiles and works. */
+inline unsigned mode_in_cpp(char const * const path)
+{
+  struct stat st{};
+  ::stat(path, &st);
+  return st.st_mode;
+}
+using stat_alias = struct stat;
+")
+
+(println "in C++:" (cpp/mode_in_cpp "/"))
+
+(doseq [[label form] [["(cpp/stat.)" "(let [st (cpp/stat.)] (cpp/stat \"/\" (cpp/& st)) (.-st_mode st))"]
+                      ["(cpp/new cpp/stat)" "(let [st (cpp/new cpp/stat)] (cpp/stat \"/\" st) (.-st_mode st))"]
+                      ["an alias, (cpp/stat_alias.)" "(let [st (cpp/stat_alias.)] (cpp/stat \"/\" (cpp/& st)) (.-st_mode st))"]
+                      ["(cpp/sigaction.)" "(let [sa (cpp/sigaction.)] (.-sa_flags sa))"]]]
+  (println label "=>"
+           (try (eval (read-string form))
+                (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e)))))))

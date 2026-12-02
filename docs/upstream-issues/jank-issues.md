@@ -60,6 +60,7 @@ jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 | [`2026-12-02-jank-utf8-locale`](2026-12-02-jank-utf8-locale/) | Non-ASCII characters depend on the process locale: under `LANG=C`, `(char 233)` throws, `int` gives 0 and the reader rejects UTF-8 |
 | [`2026-12-02-jank-string-nth-bytes`](2026-12-02-jank-string-nth-bytes/) | `nth` on a string returns one byte of a multi-byte character, which `int` converts to 0 |
 | [`2026-12-02-jank-string-literal-array-param`](2026-12-02-jank-string-literal-array-param/) | A string literal passed to a `const char (&)[N]` parameter fails to compile: the generated C++ passes a `const char *` |
+| [`2026-12-02-jank-struct-hidden-by-function`](2026-12-02-jank-struct-hidden-by-function/) | A C struct named like a function (`struct stat`, `struct sigaction`) can't be used from jank |
 
 Each was reproduced on 2026-12-02 with jank built from `main` at `15a4be9`
 (2026-11-27), clang and LLVM 23.1.0, Fedora 44 x86_64.
