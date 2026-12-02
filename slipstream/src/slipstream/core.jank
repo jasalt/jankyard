@@ -22,18 +22,42 @@
 (def ^:private arities
   {:begin-path 0 :clear 0 :save 0 :restore 0 :reset-transform 0
    :translate 2 :rotate 1 :scale 2 :move-to 2 :line-to 2 :quad-to 4
-   :bezier-to 6 :close 0 :rect 4 :rounded-rect 5 :circle 3 :ellipse 4 :arc-to 5})
+   :bezier-to 6 :close 0 :rect 4 :rounded-rect 5 :circle 3 :ellipse 4 :arc-to 5
+   :set-transform 6 :transform 6})
+
+(defn- matrix [values]
+  (when-not (and (= 6 (count values)) (every? number? values))
+    (throw (ex-info "expected six matrix components" {:matrix values})))
+  ;; Return data, not a native value, across the Jank function boundary.
+  values)
+
+(defmacro ^:private native-matrix [a b c d e f]
+  `(cpp/slughorn.Matrix. (cpp/float ~a) (cpp/float ~b) (cpp/float ~c)
+                         (cpp/float ~d) (cpp/float ~e) (cpp/float ~f)))
 
 (defn path-command! [path command]
   (let [p (cpp/unbox (:* cpp/slughorn.canvas.Path) (live path))
-        tag (first command)
+        tag (when (vector? command) (first command))
         n (get arities tag)]
-    (when-not (and (vector? command) n (= (inc n) (count command))
-                   (every? number? (rest command)))
+    (when-not (case tag
+                :add-path (<= 2 (count command) 3)
+                :arc (and (<= 6 (count command) 7) (every? number? (take 5 (rest command)))
+                          (or (= 6 (count command)) (boolean? (last command))))
+                (and n (= (inc n) (count command)) (every? number? (rest command))))
       (throw (ex-info "invalid path command" {:command command})))
     (let [[a b c d e f] (rest command)]
       (case tag
         (:begin-path :clear) (do (cpp/.clear p) nil)
+        :add-path (let [source (cpp/unbox (:* cpp/slughorn.canvas.Path) (live a))]
+                    (when (identical? path a)
+                      (throw (ex-info "cannot append a path to itself" {})))
+                    (if b
+                      (let [[xx yx xy yy dx dy] (matrix b)]
+                        (cpp/.addPath p (cpp/* source) (native-matrix xx yx xy yy dx dy)) nil)
+                      (do (cpp/.addPath p (cpp/* source)) nil)))
+        :transform (do (cpp/.transform p (native-matrix a b c d e f)) nil)
+        :set-transform (do (cpp/.setTransform p (native-matrix a b c d e f)) nil)
+        :arc (do (cpp/.arc p a b c d e (cpp/bool (true? f))) nil)
         :save (do (cpp/.save p) nil)
         :restore (do (cpp/.restore p) nil)
         :reset-transform (do (cpp/.resetTransform p) nil)
@@ -50,6 +74,24 @@
         :circle (do (cpp/.circle p a b c) nil)
         :ellipse (do (cpp/.ellipse p a b c d) nil)
         :arc-to (do (cpp/.arcTo p a b c d e) nil))))
+  path)
+
+(defn stroke-path! [path width {:keys [clockwise join cap miter-limit]
+                                :or {clockwise false join :miter cap :butt miter-limit 4}}]
+  (let [p (cpp/unbox (:* cpp/slughorn.canvas.Path) (live path))
+        j (case join
+            (:miter 0) cpp/slughorn.canvas.LineJoin.Miter
+            (:bevel 1) cpp/slughorn.canvas.LineJoin.Bevel
+            (:round 2) cpp/slughorn.canvas.LineJoin.Round
+            (throw (ex-info "unknown line join" {:join join})))
+        c (case cap
+            (:butt 0) cpp/slughorn.canvas.LineCap.Butt
+            (:round 1) cpp/slughorn.canvas.LineCap.Round
+            (:square 2) cpp/slughorn.canvas.LineCap.Square
+            (throw (ex-info "unknown line cap" {:cap cap})))]
+    (when-not (pos? width) (throw (ex-info "stroke width must be positive" {:width width})))
+    (when-not (cpp/.strokePath p width clockwise j c miter-limit)
+      (throw (ex-info "cannot stroke an empty path" {}))))
   path)
 
 (defn arc-length [path]
