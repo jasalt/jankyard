@@ -8,15 +8,17 @@ function makeSlugRenderer(gl, asset, hook) {
     if (!gl.getShaderParameter(sh,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(sh));
     return sh;
   }
-  const vertexSource=`attribute vec3 a_position;
-    attribute vec4 a_color;
-    attribute vec4 a_emCoord;
-    attribute vec4 a_bandTransform;
-    attribute vec4 a_shapeData;
-    attribute float a_effectId;
+  const vertexSource=`#version 300 es
+    precision highp float;
+    in vec3 a_position;
+    in vec4 a_color;
+    in vec4 a_emCoord;
+    in vec4 a_bandTransform;
+    in vec4 a_shapeData;
+    in float a_effectId;
     uniform mat4 u_mvp;
-    varying vec2 v_emCoord;
-    varying vec4 v_color;
+    out vec2 v_emCoord;
+    out vec4 v_color;
     flat out vec4 v_bandTransform;
     flat out vec4 v_shapeData;
     void main() {

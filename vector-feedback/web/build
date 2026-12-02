@@ -51,11 +51,12 @@ slug = json.loads(lines[2])
 page = Path('web/page.html.in').read_text()
 # Generate the picture-plane hook for the default tail; the web renderer
 # composes it with the Slug core fragment at draw time.
-hook = '''uniform float u_decay;
+hook = '''precision highp float;
+uniform float u_decay;
 uniform float u_time;
 '''
 for i in range(48):
-    hook += f'uniform mat3 u_frame{i};\n'
+    hook += f'uniform highp mat3 u_frame{i};\n'
 hook += '''float segment(vec2 p, vec2 a, vec2 b) {
   vec2 q = p - a, v = b - a;
   return length(q - v * clamp(dot(q, v) / dot(v, v), 0.0, 1.0));

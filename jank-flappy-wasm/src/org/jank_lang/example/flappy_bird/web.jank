@@ -1,0 +1,16 @@
+(ns org.jank-lang.example.flappy-bird.web
+  "Browser driver for the unmodified example: -main's setup and one loop
+   iteration, split so the browser can call it once per animation frame."
+  (:include "raylib.h")
+  (:require [org.jank-lang.example.flappy-bird :as fb]))
+
+(defn init! []
+  (cpp/InitWindow fb/screen-width fb/screen-height "janky bird")
+  (alter-var-root #'fb/global-state (fn [_] (fb/start-game fb/default-state))))
+
+(defn frame! []
+  (let [state (fb/step-frame fb/global-state)
+        _ (cpp/BeginDrawing)
+        state (fb/draw-frame! state)
+        _ (cpp/EndDrawing)]
+    (alter-var-root #'fb/global-state (fn [_] state))))

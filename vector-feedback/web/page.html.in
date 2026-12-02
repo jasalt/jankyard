@@ -21,8 +21,8 @@ __WEBGL__
   m._reset();
   const base=Number(m._matrices())/8;
   const history=m.HEAPF64.subarray(base,base+78*9);
-  const canvas=document.querySelector('canvas'), gl=canvas.getContext('webgl',{alpha:false});
-  if(!gl) throw Error('This demo requires WebGL');
+  const canvas=document.querySelector('canvas'), gl=canvas.getContext('webgl2',{alpha:false});
+  if(!gl) throw Error('This demo requires WebGL2 (integer textures for Slug coverage)');
   const render=makeSlugRenderer(gl,__SLUG__,__HOOK__);
   canvas.dataset.renderer='webgl';
   const status=document.querySelector('#status'), depth=document.querySelector('#depth');
