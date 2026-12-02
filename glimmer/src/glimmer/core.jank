@@ -326,9 +326,7 @@
   [& body]
   `(try
      ~@body
-     (catch cpp/jank.runtime.object_ref _# nil)
-     (catch cpp/jank.error_ref _# nil)
-     (catch cpp/std.exception _# nil)))
+     (catch :default _# nil)))
 
 (defn- entries-above
   "The entries of sorted map `sm` with a key > `r`, ascending (subseq)."
