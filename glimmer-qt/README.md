@@ -203,7 +203,7 @@ uses `QT_QPA_PLATFORM=offscreen` unless the variable is already set:
 DISPLAY=:99 QT_QPA_PLATFORM=xcb ./run-tests     # e.g. under Xvfb
 ```
 
-Status: 114 of 114 smoke assertions pass on `offscreen`, AOT-built against the
+Status: 117 of 117 smoke assertions pass on `offscreen`, AOT-built against the
 system Qt and under the JIT with devenv's Qt. Besides the examples, the smoke
 test covers handlers that come and go, range props, prop resets, failed
 creation, exceptions from handlers with and without `:on-error`, curated tags

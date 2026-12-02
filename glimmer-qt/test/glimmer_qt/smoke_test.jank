@@ -120,13 +120,16 @@
   (let [on? (r/atom true)]
     (app! "resets" (fn [] [:vbox {}
                            [:label {:id "plain" :label "plain"}]
-                           [:label (cond-> {:id "styled" :label "styled" :hexpand @on?}
-                                     @on? (assoc :font-size 30 :font-weight 700))]])
-          [#(check "expanding" [true false] (a/expands? "styled"))
+                           [:label (cond-> {:id "styled" :label "styled" :hexpand @on? :vexpand @on?}
+                                     @on? (assoc :font-size 30 :font-weight 700 :color "#ff0000"))]])
+          [#(check "expanding" [true true] (a/expands? "styled"))
            #(check "styled font differs" false (= (a/font "plain") (a/font "styled")))
+           #(check "font size and weight" [30 700] (a/font-size-weight "styled"))
+           #(check "text colour" "#ff0000" (a/text-color "styled"))
            #(reset! on? false)
-           #(check ":hexpand false puts the policy back" (a/expands? "plain") (a/expands? "styled"))
+           #(check ":hexpand and :vexpand false put the policies back" (a/expands? "plain") (a/expands? "styled"))
            #(check "dropped font props revert" (a/font "plain") (a/font "styled"))
+           #(check "a dropped :color reverts" (a/text-color "plain") (a/text-color "styled"))
            #(check "a style sheet" "" (a/style "styled"))]))
 
   (let [gap (r/atom 5)]
