@@ -13,7 +13,7 @@ Unlike the Jolt version, there is no command buffer or C renderer. Jank calls `I
 - **Mutable native state.** The example’s immutable map is replaced by one static pointer-free struct ([`game.hpp`](game.hpp)). The tuning map is read by macros at compile time, so generated code uses no Vars, maps or boxed numbers and keeps no references in GC-visible storage. This avoids the [wasm root-visibility problem](../vector-feedback/web/wasm/integration/README.md), but it limits which Jank features can be used. The build fails if generated `init`/`frame` code depends on a Var or a heap literal.
 - **No namespace loading.** The Wasm host calls the two generated functions directly. `clojure.core` and the general module loader are not included.
 - **Browser frame owner.** Emscripten’s `requestAnimationFrame` loop replaces the blocking `loop`/`keep-running?` loop. The left-click flap and longer game-over text match the Jolt web port.
-- **Raylib memory64 fix.** Pinned Raylib `9f3cadf1` passes a BigInt pointer to `stringToUTF8` under memory64; [`raylib-memory64.patch`](raylib-memory64.patch) converts it to a Number.
+- **Raylib memory64 fix.** On wasm64, Emscripten passes `EM_JS` pointer arguments to JavaScript as BigInt values, but its `stringToUTF8` helper expects a Number address ([emscripten#16975](https://github.com/emscripten-core/emscripten/issues/16975), open). Raylib's `SetCanvasIdJs` (up to current `master`) therefore fails at startup. [`raylib-memory64.patch`](raylib-memory64.patch) converts the pointer with `Number(out)`. This is exact for every possible browser memory size, since addresses stay far below 2^53.
 
 ## Build and test
 

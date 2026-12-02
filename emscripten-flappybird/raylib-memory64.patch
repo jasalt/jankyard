@@ -1,4 +1,5 @@
 memory64 passes EM_JS pointers as BigInt; stringToUTF8 needs a Number address.
+https://github.com/emscripten-core/emscripten/issues/16975
 --- a/src/platforms/rcore_web.c
 +++ b/src/platforms/rcore_web.c
 @@ -149,4 +149,4 @@
