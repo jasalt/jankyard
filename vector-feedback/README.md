@@ -65,7 +65,7 @@ QT_QPA_PLATFORM=offscreen ./run --frames 48 --capture /tmp/feedback.ppm
 
 ## Offline website
 
-Open **[`web/index.html`](web/index.html)** directly in a memory64/WebGL-capable browser. The offline page runs AOT-compiled Jank simulation arities in wasm64 with a patched collector, and renders Slipstream-generated contours with WebGL. See [`web/README.md`](web/README.md) for the runtime boundary, rebuild instructions and browser tests.
+**[Live demo](https://jank-emscripten-vector-feedback.pages.dev/)** · Open **[`web/index.html`](web/index.html)** directly in a memory64/WebGL-capable browser. The offline page runs AOT-compiled Jank simulation arities in wasm64 with a patched collector, and renders Slipstream-generated contours with WebGL. See [`web/README.md`](web/README.md) for the runtime boundary, rebuild instructions and browser tests.
 
 ## FPS and benchmarking
 

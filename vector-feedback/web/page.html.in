@@ -6,13 +6,13 @@
 body {margin:0;height:100dvh;display:grid;grid-template-rows:auto 1fr auto}
 header,footer {padding:.6em 2vw;display:flex;align-items:center;gap:1em;flex-wrap:wrap;background:#040910}
 header output {margin-left:auto;color:#63efba} canvas {display:block;width:100%;height:100%;min-height:0;touch-action:none}
-button {font:inherit;cursor:pointer} #error {color:salmon}
+button {font:inherit;cursor:pointer} a {color:inherit} #error {color:salmon}
 </style>
 <header><strong>PICTURE PLANE / VECTOR FEEDBACK</strong><output id="status">Starting Wasm…</output></header>
 <canvas aria-label="Animated projective vector feedback trail"></canvas>
 <footer><span>Left drag pan · right tilt · middle roll · wheel zoom</span>
 <button data-action="1">Pause / Space</button><button data-action="2">Reset / R</button>
-<button data-action="4">−</button><button data-action="3">+</button><output id="depth"></output><span id="error" role="alert"></span></footer>
+<button data-action="4">−</button><button data-action="3">+</button><output id="depth"></output><a href="https://github.com/jasalt/jankyard/tree/master/vector-feedback/web">Source</a><span id="error" role="alert"></span></footer>
 <script>
 __MODULE__
 __WEBGL__

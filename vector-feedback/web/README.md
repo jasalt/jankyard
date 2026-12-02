@@ -1,5 +1,7 @@
 # Offline Jank AOT / WebGL demo
 
+**[Live demo](https://jank-emscripten-vector-feedback.pages.dev/)**
+
 Open `index.html` directly in a browser with **WebAssembly memory64 and WebGL**. No server, npm, network requests or runtime installation. Drag to pan/tilt/roll, wheel to zoom, Space to pause, R to reset, +/- to resize history. The HUD reports rendered frames over wall time, not simulation ticks.
 
 `aot/plane_model.jank` runs in the browser: host Jank emits C++ for its control and advance functions; Emscripten compiles those arities to wasm64. The browser has no C or JavaScript fallback simulator. The browser-oriented Jank model uses native numeric interop rather than the desktop model’s maps/Vars; they are checked against each other, not claimed to be the same binary. A WebGL vertex shader projects and shades the host Slipstream contours. JavaScript instantiates the embedded module, handles browser input, schedules frames and submits WebGL draws. See [boundary.md](boundary.md).
