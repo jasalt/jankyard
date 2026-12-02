@@ -12,6 +12,8 @@
 #include <cmath>
 #include <deque>
 #include <string>
+#include <vector>
+#include <algorithm>
 
 namespace feedback {
 inline void init() {
@@ -22,11 +24,14 @@ inline void init() {
 }
 struct Event { int kind; double dx = 0, dy = 0; };
 class Window : public QWidget {
-  QPainterPath source;
+  // The Slipstream motif consists only of straight segments. Projecting their
+  // endpoints avoids Qt's general projective path stroker at every trail age.
+  std::vector<QLineF> source, projected;
+  QPointF first, cursor;
   QImage image;
   QPainter ink;
   QTransform view;
-  QElapsedTimer clock, sampleClock, benchmarkClock;
+  QElapsedTimer clock, sampleClock, benchmarkClock, frameClock;
   quint64 produced = 0, lastPainted = 0, sampleFrames = 0;
   double fps = 0;
   QPointF previous;
@@ -38,12 +43,17 @@ public:
     setWindowTitle("Picture Plane — Slipstream vector feedback");
     clock.start();
   }
-  void move(double x,double y) { source.moveTo(x,y); }
-  void line(double x,double y) { source.lineTo(x,y); }
-  void closeContour() { source.closeSubpath(); }
+  void move(double x,double y) { first = cursor = QPointF(x,y); }
+  void line(double x,double y) { QPointF next(x,y); source.emplace_back(cursor,next); cursor = next; }
+  void closeContour() { line(first.x(),first.y()); }
   Event pop() {
     if(events.empty()) return {0};
     auto e = events.front(); events.pop_front(); return e;
+  }
+  void startFrame() { frameClock.start(); }
+  void paceFrame() const {
+    const auto remaining = 1000000000LL / 60 - frameClock.nsecsElapsed();
+    if (remaining > 0) QThread::usleep(static_cast<unsigned long>(remaining / 1000));
   }
   void startBenchmark() { benchmarkClock.start(); }
   double benchmarkFps(int frames) const { return frames * 1e9 / benchmarkClock.nsecsElapsed(); }
@@ -62,11 +72,23 @@ public:
   }
   void layer(int age,double time,double a,double b,double c,double d,double e,double f,
              double g,double h,double i) {
-    ink.setTransform(QTransform(a,d,g,b,e,h,c,f,i)*view);
+    QTransform transform = QTransform(a,d,g,b,e,h,c,f,i)*view;
     const double phase=age*0.13+time*0.12, gain=1.224*std::pow(0.955,age);
     auto light=[&](double k){return 1.-std::exp(-gain*(0.55+0.45*std::cos(phase+k)));};
-    ink.setPen(QPen(QColor::fromRgbF(light(0),light(2.1),light(4.2)),0.003));
-    ink.drawPath(source);
+    // Approximate projected stroke width by the area scale at the origin.
+    const double width = std::abs(i) < 1e-6 ? 8.0 :
+      .003 * std::sqrt(std::abs(transform.determinant() / (i*i*i)));
+    ink.setPen(QPen(QColor::fromRgbF(light(0),light(2.1),light(4.2)), std::clamp(width,.01,8.0)));
+    projected.clear();
+    for (const auto &line : source) {
+      // Qt clips segments crossing the projective horizon in map(QPainterPath),
+      // unlike map(QLineF). Fall back only for those exceptional segments.
+      if (g*line.x1()+h*line.y1()+i <= 1e-6 || g*line.x2()+h*line.y2()+i <= 1e-6) {
+        QPainterPath clipped(line.p1()); clipped.lineTo(line.p2());
+        ink.drawPath(transform.map(clipped));
+      } else projected.push_back(transform.map(line));
+    }
+    ink.drawLines(projected.data(), static_cast<int>(projected.size()));
   }
   void finish(bool paused,int tail,double zoom,double roll,double yaw,double pitch) {
     ink.setTransform(view); ink.setCompositionMode(QPainter::CompositionMode_SourceOver);

@@ -63,6 +63,12 @@ QT_QPA_PLATFORM=offscreen ./run --frames 48 --capture /tmp/feedback.ppm
 
 `--frames N` renders exactly N fixed simulation steps instead of using wall time. `--capture` writes the final image in binary PPM format. The tests exercise the Jank model and check that actual offscreen rendering produces a growing trail (Python 3 required for the image check).
 
+## FPS and benchmarking
+
+The HUD counts **distinct frames painted by Qt** over wall-clock intervals of at least 0.5 s. `--` means there is not yet a sample. This is application paint FPS, not compositor scanout or the fixed 60 Hz simulation rate. The interactive loop sleeps only for the unused part of its 16.7 ms frame budget.
+
+To measure uncapped throughput, run `QT_QPA_PLATFORM=offscreen ./run --frames 360`. The terminal reports 300 timed frames after 60 warm-up frames, excluding startup and capture-file I/O. At 1152×720 with the default 48-layer tail on a Ryzen 7 PRO 7840U, the previous Qt projective path stroker measured **41.3 FPS**; the batched line renderer measured **133.7–133.8 FPS** in two runs. Offscreen numbers show rendering headroom, not desktop presentation performance; use the live HUD on your display.
+
 ## Renderer
 
-`src/feedback/main.jank` constructs the source motif with `slipstream.core` paths, samples each contour once, then releases the paths. `feedback.model` retains row-major projective matrices, not images. `window.hpp` maps the cached motif through those matrices with `QTransform`, adds age- and time-tinted strokes and draws the HUD. The fixed aspect scale preserves the Y-up picture plane on resize. This is a Qt raster implementation, not a port of upstream's GLFW fragment shader: line coverage, overlapping colors and fonts can differ. No Jolt, Chez, browser or GPU context is required.
+`src/feedback/main.jank` constructs the source motif with `slipstream.core` paths, samples each contour once, then releases the paths. `feedback.model` retains row-major projective matrices, not images. `window.hpp` projects the cached straight segments with `QTransform` and batches them into one device-space line draw per age. Segment positions retain perspective; stroke width approximates the projected scale at the motif center. This avoids applying Qt's general projective path stroker to every layer. The fixed aspect scale preserves the Y-up picture plane on resize. This is a Qt raster implementation, not a port of upstream's GLFW fragment shader: line coverage, overlapping colors and fonts can differ. No Jolt, Chez, browser or GPU context is required.

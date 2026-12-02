@@ -57,6 +57,7 @@
         (geometry! box)
         (cpp/.show w)
         (loop [state m/initial n 1]
+          (when-not frames (cpp/.startFrame w))
           ;; Time only the full-tail part of a bounded run, excluding JIT startup.
           (when (and frames (= n 61)) (cpp/.startBenchmark w))
           (cpp/QCoreApplication.processEvents)
@@ -68,5 +69,5 @@
                       (println "Uncapped render FPS (after 60 warm-up frames):" (cpp/.benchmarkFps w (- n 60))))
                     (when (and capture (not (cpp/.capture w capture)))
                       (throw (ex-info "could not write capture" {:path capture}))))
-                (do (when-not frames (cpp/QThread.msleep 12)) (recur s (inc n)))))))
+                (do (when-not frames (cpp/.paceFrame w)) (recur s (inc n)))))))
         (finally (cpp/delete w))))))
