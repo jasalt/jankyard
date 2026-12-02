@@ -1,13 +1,37 @@
 (require '[feedback.model :as m])
-(let [step #(m/advance % m/tick)
-      first-frame (step m/initial)
-      full (nth (iterate step first-frame) 55)
+(defn near? [a b]
+  (every? (fn [[x y]] (< (abs (- x y)) 1e-12)) (map vector a b)))
+(let [step #(m/advance! % m/tick)
+      first-frame (step (m/initial))]
+  (assert (near? [1 0 0 0 1 0 0 0 1] (first (m/history first-frame))))
+  (let [full (nth (iterate step first-frame) 55)
       short (m/control full :shorter 0 0)]
-  (assert (= [m/identity-matrix] (:history first-frame)))
-  (assert (= 48 (count (:history full))))
-  (assert (= 38 (count (:history short))))
-  (assert (= (m/camera full) (second (:history full))))
+  (assert (= 48 (count (m/history full))))
+  (assert (= 38 (count (m/history short))))
+  (assert (near? (m/camera full) (second (m/history full))))
   (let [paused (m/control full :pause 0 0)] (assert (= paused (step paused))))
   (assert (= 1.08 (:zoom (m/control full :zoom 0 100))))
-  (assert (= m/initial (m/control short :reset 0 0))))
+  (assert (= (select-keys (m/initial) [:tail :time :zoom])
+             (select-keys (m/control short :reset 0 0) [:tail :time :zoom])))))
+(let [s (nth (iterate #(m/advance! % m/tick) (m/initial)) 120)
+      s (m/control s :shorter 0 0)
+      s (nth (iterate #(m/advance! % m/tick) s) 120)
+      h (m/history s)]
+  ;; Repeated wraparound and a mid-ring resize retain a valid history.
+  (assert (= 38 (count h)))
+  (assert (near? (m/multiply (m/camera s) (h 36)) (h 37))))
+(defn legacy-step [history state]
+  (let [c (m/camera state)]
+    (into [[1 0 0 0 1 0 0 0 1]]
+          (take (dec (:tail state)) (map #(m/multiply c %) history)))))
+(let [step #(m/advance! % m/tick)
+      initial (m/initial)
+      before (nth (iterate step initial) 55)
+      changed (m/control (m/control before :tilt 0.3 -0.2) :pan -0.1 0.4)
+      after (nth (iterate step changed) 70)
+      expected-before (nth (iterate #(legacy-step % initial) []) 55)
+      expected-after (nth (iterate #(legacy-step % changed) expected-before) 70)]
+  (doseq [[a b] (map vector expected-after (m/history after))]
+    (when-not (near? a b) (println "history mismatch" a b))
+    (assert (near? a b))))
 (println "Feedback model passed")

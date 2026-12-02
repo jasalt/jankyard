@@ -52,8 +52,10 @@ button {font:inherit;cursor:pointer} #error {color:salmon}
     const s=Math.min(w/3.2,h/2), time=m.seconds();
     ctx.globalCompositeOperation='source-over';ctx.fillStyle='#020306';ctx.fillRect(0,0,w,h);
     ctx.globalCompositeOperation='lighter';
+    let base=m.origin()*9;
     for(let n=0;n<count;n++) {
-      const [a,b,c,d,e,f,g,j,k]=history.subarray(9*n,9*n+9);
+      const [a,b,c,d,e,f,g,j,k]=history.subarray(base,base+9);
+      base+=9;if(base>=78*9)base=0;
       const gain=1.224*Math.pow(.955,n), phase=n*.13+time*.12;
       const light=t=>Math.round(255*(1-Math.exp(-gain*(.55+.45*Math.cos(phase+t)))));
       ctx.strokeStyle=`rgb(${light(0)},${light(2.1)},${light(4.2)})`;

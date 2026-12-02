@@ -4,12 +4,12 @@
 extern double sin(double), cos(double);
 static double history[78][9], pending, time_s;
 static double x, y, zoom, roll, yaw, pitch;
-static int tail, count, paused;
+static int tail, count, paused, origin;
 static double clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 #define API(name) __attribute__((export_name(#name)))
 API(reset) void reset(void) {
   x=.008; y=0; zoom=.965; roll=.025; yaw=.012; pitch=-.008;
-  pending=time_s=0; count=paused=0; tail=48;
+  pending=time_s=0; count=paused=origin=0; tail=48;
 }
 API(control) void control(int action, double dx, double dy) {
   switch(action) {
@@ -37,15 +37,19 @@ API(advance) int advance(double dt) {
   while(pending>=tick) {
     pending-=tick; time_s+=tick;
     if(count<tail) ++count;
-    for(int age=count-1;age>0;--age) {
-      const double *b=history[age-1];
-      for(int r=0;r<3;r++) for(int c=0;c<3;c++)
-        history[age][3*r+c]=m[3*r]*b[c]+m[3*r+1]*b[3+c]+m[3*r+2]*b[6+c];
+    origin=(origin==0?77:origin-1);
+    for(int i=0;i<9;i++) history[origin][i]=(i%4==0);
+    for(int age=1;age<count;age++) {
+      int slot=origin+age; if(slot>=78)slot-=78;
+      double *dst=history[slot], b[9];
+      for(int i=0;i<9;i++)b[i]=dst[i];
+      for(int r=0;r<3;r++)for(int c=0;c<3;c++)
+        dst[3*r+c]=m[3*r]*b[c]+m[3*r+1]*b[3+c]+m[3*r+2]*b[6+c];
     }
-    for(int i=0;i<9;i++) history[0][i]=(i%4==0);
   }
   return count;
 }
+API(origin) int origin_slot(void) { return origin; }
 API(matrices) const double *matrices(void) { return history[0]; }
 API(seconds) double seconds(void) { return time_s; }
 API(depth) int depth(void) { return tail; }

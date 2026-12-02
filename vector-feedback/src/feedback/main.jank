@@ -19,10 +19,10 @@
         (if (zero? k) s
           (recur (m/control s (nth actions k) (cpp/.-dx e) (cpp/.-dy e))))))))
 
-(defn draw! [box {:keys [history time paused tail zoom roll yaw pitch]}]
+(defn draw! [box {:keys [time paused tail zoom roll yaw pitch] :as state}]
   (let [w (cpp/unbox (:* cpp/feedback.Window) box)]
     (cpp/.begin w)
-    (doseq [[n [a b c d e f g h i]] (map-indexed vector history)]
+    (doseq [[n [a b c d e f g h i]] (map-indexed vector (m/history state))]
       (cpp/.layer w n time a b c d e f g h i))
     (cpp/.finish w paused tail zoom roll yaw pitch)))
 
@@ -48,13 +48,13 @@
       (try
         (geometry! box)
         (cpp/.show w)
-        (loop [state m/initial n 1]
+        (loop [state (m/initial) n 1]
           (when-not frames (cpp/.startFrame w))
           ;; Time only the full-tail part of a bounded run, excluding JIT startup.
           (when (and frames (= n 61)) (cpp/.startBenchmark w))
           (cpp/QCoreApplication.processEvents)
           (when (cpp/.isVisible w)
-            (let [s (m/advance (poll box state) (if frames m/tick (cpp/.elapsed w)))]
+            (let [s (m/advance! (poll box state) (if frames m/tick (cpp/.elapsed w)))]
               (draw! box s)
               (if (= n frames)
                 (do (when (> n 60)

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 out=target/web
 mkdir -p "$out"
 "${JANK:-jank}" -I ../slipstream/vendor/SlugHorn --module-path src:../slipstream/src run web/assets.jank > "$out/assets.jsonl"
-"${CLANG:-clang}" --target=wasm32-unknown-unknown -O2 -ffreestanding -nostdlib \
+"${CLANG:-clang}" --target=wasm32-unknown-unknown -O3 -ffreestanding -nostdlib \
   -Wl,--no-entry,--export-memory,--allow-undefined,--strip-all web/model.c -o "$out/model.wasm"
 python3 - <<'PY'
 import json, base64

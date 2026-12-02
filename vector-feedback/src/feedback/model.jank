@@ -1,9 +1,13 @@
 (ns feedback.model)
 
-(def identity-matrix [1 0 0 0 1 0 0 0 1])
 (def tick (/ 1.0 60))
-(def initial {:pan-x 0.008 :pan-y 0.0 :zoom 0.965 :roll 0.025 :yaw 0.012 :pitch -0.008
-              :tail 48 :paused false :history [] :pending 0.0 :time 0.0})
+
+(defn initial []
+  {:pan-x 0.008 :pan-y 0.0 :zoom 0.965 :roll 0.025 :yaw 0.012 :pitch -0.008
+   :tail 48 :paused false :pending 0.0 :time 0.0
+   ;; Sole mutable state: a private packed matrix ring. Callers use history
+   ;; rather than retaining this buffer. advance! is intentionally destructive.
+   :history (double-array (* 78 9)) :head 0 :count 0})
 
 (defn clamp [x lo hi] (max lo (min x hi)))
 
@@ -17,6 +21,11 @@
      (+ (* zoom sr cy) (* pan-y g)) (+ (* zoom (+ (* sr sy sp) (* cr cp))) (* pan-y h)) pan-y
      g h 1.0]))
 
+(defn history [{:keys [history head count]}]
+  (vec (for [age (range count)]
+         (let [slot (+ head age) slot (if (>= slot 78) (- slot 78) slot)]
+           (mapv #(aget history (+ (* 9 slot) %)) (range 9))))))
+
 (defn multiply [a [b0 b1 b2 b3 b4 b5 b6 b7 b8]]
   (let [row (fn [x y z] [(+ (* x b0) (* y b3) (* z b6))
                           (+ (* x b1) (* y b4) (* z b7))
@@ -24,24 +33,46 @@
     (into (into (row (a 0) (a 1) (a 2)) (row (a 3) (a 4) (a 5)))
           (row (a 6) (a 7) (a 8)))))
 
-(defn advance [state dt]
+(defn- tick! [s]
+  (let [[a0 a1 a2 a3 a4 a5 a6 a7 a8] (camera s)
+        buf (:history s) tail (:tail s) count (min tail (inc (:count s)))
+        head (if (zero? (:head s)) 77 (dec (:head s)))]
+    (doseq [i (range 9)] (aset buf (+ (* 9 head) i) (if (zero? (mod i 4)) 1 0)))
+    ;; Rotation makes each surviving old matrix occupy its new age's slot.
+    ;; Transform it in place; never propagate the previous transformed slot.
+    (loop [age 1]
+      (when (< age count)
+        (let [slot (+ head age) slot (if (>= slot 78) (- slot 78) slot)
+              dst (* 9 slot)
+              b0 (aget buf dst) b1 (aget buf (+ dst 1)) b2 (aget buf (+ dst 2))
+              b3 (aget buf (+ dst 3)) b4 (aget buf (+ dst 4)) b5 (aget buf (+ dst 5))
+              b6 (aget buf (+ dst 6)) b7 (aget buf (+ dst 7)) b8 (aget buf (+ dst 8))]
+          (aset buf dst (+ (* a0 b0) (* a1 b3) (* a2 b6)))
+          (aset buf (+ dst 1) (+ (* a0 b1) (* a1 b4) (* a2 b7)))
+          (aset buf (+ dst 2) (+ (* a0 b2) (* a1 b5) (* a2 b8)))
+          (aset buf (+ dst 3) (+ (* a3 b0) (* a4 b3) (* a5 b6)))
+          (aset buf (+ dst 4) (+ (* a3 b1) (* a4 b4) (* a5 b7)))
+          (aset buf (+ dst 5) (+ (* a3 b2) (* a4 b5) (* a5 b8)))
+          (aset buf (+ dst 6) (+ (* a6 b0) (* a7 b3) (* a8 b6)))
+          (aset buf (+ dst 7) (+ (* a6 b1) (* a7 b4) (* a8 b7)))
+          (aset buf (+ dst 8) (+ (* a6 b2) (* a7 b5) (* a8 b8)))
+          (recur (inc age)))))
+    (assoc s :count count :head head :time (+ (:time s) tick))))
+
+(defn advance! [state dt]
   (if (:paused state) state
-    (let [h (camera state)]
-      (loop [s state t (+ (:pending state) (clamp dt 0.0 0.1))]
-        (if (< t tick) (assoc s :pending t)
-          (recur (-> s (update :time + tick)
-                     (update :history #(into [identity-matrix]
-                                             (map (fn [m] (multiply h m)) (take (dec (:tail s)) %)))))
-                 (- t tick)))))))
+    (loop [s state t (+ (:pending state) (clamp dt 0.0 0.1))]
+      (if (< t tick) (assoc s :pending t)
+        (recur (tick! s) (- t tick))))))
 
 (defn resize-tail [s delta]
   (let [n (clamp (+ (:tail s) delta) 8 78)]
-    (assoc s :tail n :history (vec (take n (:history s))))))
+    (assoc s :tail n :count (min n (:count s)))))
 
 (defn control [s action dx dy]
   (let [adjust (fn [s k delta limit] (update s k #(clamp (+ % delta) (- limit) limit)))]
     (case action
-      :reset initial
+      :reset (initial)
       :pause (update s :paused not)
       :longer (resize-tail s 10)
       :shorter (resize-tail s -10)
