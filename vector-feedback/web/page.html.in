@@ -23,7 +23,7 @@ __WEBGL__
   const history=m.HEAPF64.subarray(base,base+78*9);
   const canvas=document.querySelector('canvas'), gl=canvas.getContext('webgl',{alpha:false});
   if(!gl) throw Error('This demo requires WebGL');
-  const render=makeGLRenderer(gl,__MOTIF__);
+  const render=makeSlugRenderer(gl,__SLUG__,__HOOK__);
   canvas.dataset.renderer='webgl';
   const status=document.querySelector('#status'), depth=document.querySelector('#depth');
   let previous=null, sample=null, samples=0, fps='--', drag=null;

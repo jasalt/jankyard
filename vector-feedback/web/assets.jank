@@ -1,4 +1,6 @@
-(require '[feedback.motif :as motif] '[feedback.model :as model] '[clojure.string :as str])
+(require '[feedback.motif :as motif] '[feedback.model :as model]
+         '[slipstream.core :as path] '[slipstream.atlas :as atlas]
+         '[clojure.string :as str])
 
 ;; Numeric vectors only: emit JSON without adding a JSON runtime dependency.
 (defn json [v] (if (vector? v) (str "[" (str/join "," (map json v)) "]") (str v)))
@@ -8,3 +10,52 @@
       s (nth (iterate step (model/initial)) 32)
       s (-> s (model/control :tilt 0.3 -0.2) (model/control :pan -0.1 0.4))]
   (println (json (model/history (nth (iterate step s) 29)))))
+
+;; Slipstream coverage asset: the same picture-plane shape the GL window
+;; renders, plus its band/curve textures and the picture-plane fragment hook.
+;; Exported at build time so the browser needs no SlugHorn runtime, mirroring
+;; the contours export above. Key order matches web/build's slug.json contract.
+(def alphabet "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+
+(defn base64 [bytes]
+  (let [n (count bytes)
+        pad (case (mod n 3) 0 0 1 2 2 1)
+        total (+ n pad)
+        chars (loop [acc [] i 0]
+                (if (>= i total)
+                  acc
+                  (let [b0 (if (< i n) (bit-and 0xff (int (nth bytes i))) 0)
+                        b1 (if (< (+ i 1) n) (bit-and 0xff (int (nth bytes (+ i 1)))) 0)
+                        b2 (if (< (+ i 2) n) (bit-and 0xff (int (nth bytes (+ i 2)))) 0)
+                        triple (+ (* b0 65536) (* b1 256) b2)]
+                    (recur (conj acc (nth alphabet (bit-shift-right triple 18))
+                                  (nth alphabet (bit-and (bit-shift-right triple 12) 63))
+                                  (nth alphabet (bit-and (bit-shift-right triple 6) 63))
+                                  (nth alphabet (bit-and triple 63)))
+                          (+ i 3)))))
+        s (apply str chars)]
+    (case pad 0 s 1 (str (subs s 0 (dec (count s))) "=")
+      2 (str (subs s 0 (- (count s) 2)) "=="))))
+
+(atlas/with-atlas [a {:texture-width 512 :curve-precision 32}]
+  (path/with-path [p]
+    (path/path-command! p [:rect 0 0 3.2 2.0])
+    (atlas/define-shape! a p :plane))
+  (atlas/build! a)
+  (let [{:keys [vertices indices]} (atlas/mesh a [{:key :plane :at [-1.6 -1.0] :effect-id 1}])
+        curve-info (atlas/texture-info a :curve)
+        band-info (atlas/texture-info a :band)
+        curve-bytes (atlas/texture-bytes a :curve)
+        band-bytes (atlas/texture-bytes a :band)]
+    (println
+      (str "{\"vertices\":" (json (vec vertices))
+           ",\"indices\":" (json (vec indices))
+           ",\"curve\":{\"width\":" (:width curve-info)
+           ",\"height\":" (:height curve-info)
+           ",\"format\":\"" (name (:format curve-info)) "\""
+           ",\"base64\":\"" (base64 curve-bytes) "\"}"
+           ",\"band\":{\"width\":" (:width band-info)
+           ",\"height\":" (:height band-info)
+           ",\"format\":\"" (name (:format band-info)) "\""
+           ",\"base64\":\"" (base64 band-bytes) "\"}"
+           "}"))))

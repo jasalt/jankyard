@@ -33,6 +33,18 @@
     (into (into (row (a 0) (a 1) (a 2)) (row (a 3) (a 4) (a 5)))
           (row (a 6) (a 7) (a 8)))))
 
+;; Cofactor inverse; nil for a degenerate matrix, as upstream's model does.
+;; The GL renderer feeds these to the fragment hook, which inverse-projects
+;; each pixel onto a surviving frame.
+(defn inverse [m]
+  (let [[a b c d e f g h i] m
+        cof [(- (* e i) (* f h)) (- (* c h) (* b i)) (- (* b f) (* c e))
+             (- (* f g) (* d i)) (- (* a i) (* c g)) (- (* c d) (* a f))
+             (- (* d h) (* e g)) (- (* b g) (* a h)) (- (* a e) (* b d))]
+        det (+ (* a (cof 0)) (* b (cof 3)) (* c (cof 6)))]
+    (when (> (abs (double det)) 1.0e-12)
+      (mapv #(/ % det) cof))))
+
 (defn- tick! [s]
   (let [[a0 a1 a2 a3 a4 a5 a6 a7 a8] (camera s)
         buf (:history s) tail (:tail s) count (min tail (inc (:count s)))

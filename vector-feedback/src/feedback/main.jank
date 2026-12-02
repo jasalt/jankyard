@@ -1,7 +1,10 @@
 (ns feedback.main
-  (:require [feedback.model :as m] [feedback.motif :as motif]))
+  (:require [feedback.model :as m] [feedback.motif :as motif]
+            [feedback.visuals :as visuals]
+            [slipstream.core :as path] [slipstream.atlas :as atlas]))
 
-(cpp/raw "#include <feedback/window.hpp>")
+(cpp/raw "#include <feedback/window.hpp>
+#include <feedback/window_gl.hpp>")
 
 ;; Convert this straight-edged motif once, at its arc-length breakpoints.
 ;; No path handles or pointers survive initialization.
@@ -12,8 +15,16 @@
       (doseq [[x y] points] (cpp/.line w x y)))))
 
 (def actions [nil :pause :reset :longer :shorter :pan :tilt :roll :zoom])
+
 (defn poll [box state]
   (let [w (cpp/unbox (:* cpp/feedback.Window) box)]
+    (loop [s state]
+      (let [e (cpp/.pop w) k (cpp/.-kind e)]
+        (if (zero? k) s
+          (recur (m/control s (nth actions k) (cpp/.-dx e) (cpp/.-dy e))))))))
+
+(defn poll-gl [box state]
+  (let [w (cpp/unbox (:* cpp/feedback.gl.Window) box)]
     (loop [s state]
       (let [e (cpp/.pop w) k (cpp/.-kind e)]
         (if (zero? k) s
@@ -26,40 +37,88 @@
       (cpp/.layer w n time a b c d e f g h i))
     (cpp/.finish w paused tail zoom roll yaw pitch)))
 
+;; The GL path hands the atlas itself plus a composed fragment source to the
+;; native window: geometry, textures and coverage all stay in Slipstream.
+(def decay 0.955)
+
+(defn draw-gl! [box {:keys [time paused tail zoom roll yaw pitch] :as state}]
+  (let [w (cpp/unbox (:* cpp/feedback.gl.Window) box)
+        hist (m/history state)]
+    ;; The effect hook unrolls per-frame matrix uniforms, so a tail change
+    ;; relinks the program, as upstream's memoized variants do.
+    (when (not= tail (cpp/.tailUniforms w))
+      (cpp/.setFragment w (visuals/fragment-source tail) tail))
+    (doseq [i (range tail)]
+      (let [[a b c d e f g h i9] (visuals/frame-matrix hist i)]
+        (cpp/.setFrame w i a b c d e f g h i9)))
+    (cpp/.frame w time decay tail paused zoom roll yaw pitch)))
+
+(defmacro window-loop
+  "Shared tick/pacing loop, expanded where the window local still carries its
+  C++ type. poll-fn and draw-fn take the boxed window and one state."
+  [w box poll-fn draw-fn frames capture]
+  `(do
+     (cpp/.show ~w)
+     (loop [state# (m/initial) n# 1]
+       (when-not ~frames (cpp/.startFrame ~w))
+       ;; Time only the full-tail part of a bounded run, excluding JIT startup.
+       (when (and ~frames (= n# 61)) (cpp/.startBenchmark ~w))
+       (cpp/QCoreApplication.processEvents)
+       (when (cpp/.isVisible ~w)
+         (let [s# (m/advance! (~poll-fn ~box state#) (if ~frames m/tick (cpp/.elapsed ~w)))]
+           (~draw-fn ~box s#)
+           (if (= n# ~frames)
+             (do (when (> n# 60)
+                   (println "Uncapped render FPS (after 60 warm-up frames):"
+                            (cpp/.benchmarkFps ~w (- n# 60))))
+                 (when (and ~capture (not (cpp/.capture ~w ~capture)))
+                   (throw (ex-info "could not write capture" {:path ~capture}))))
+             (do (when-not ~frames (cpp/.paceFrame ~w)) (recur s# (inc n#)))))))))
+
 (defn options [args]
-  (loop [[flag value & more] args opts {}]
+  (loop [[flag & more] args opts {}]
     (if-not flag
       (if (and (:capture opts) (not (:frames opts)))
         (throw (ex-info "--capture requires --frames" {})) opts)
-      (do
-        (when-not value (throw (ex-info "missing option value" {:flag flag})))
-        (recur more
-               (case flag
-                 "--capture" (assoc opts :capture value)
-                 "--frames" (let [n (parse-long value)]
-                              (when-not (and n (pos? n)) (throw (ex-info "expected positive frame count" {})))
-                              (assoc opts :frames n))
-                 (throw (ex-info "unknown option" {:flag flag}))))))))
+      (if (= flag "--gl")
+        (recur more (assoc opts :gl true))
+        (let [value (first more)]
+          (when-not value (throw (ex-info "missing option value" {:flag flag})))
+          (recur (rest more)
+                 (case flag
+                   "--capture" (assoc opts :capture value)
+                   "--frames" (let [n (parse-long value)]
+                                (when-not (and n (pos? n)) (throw (ex-info "expected positive frame count" {})))
+                                (assoc opts :frames n))
+                   (throw (ex-info "unknown option" {:flag flag})))))))))
+
+(defn qt-main! [frames capture]
+  (cpp/feedback.init)
+  (let [w (cpp/new cpp/feedback.Window) box (cpp/box w)]
+    (try
+      (geometry! box)
+      (window-loop w box poll draw! frames capture)
+      (finally (cpp/delete (cpp/unbox (:* cpp/feedback.Window) box))))))
+
+(defn gl-main! [frames capture]
+  ;; One immutable Slipstream quad with a per-tail effect hook: the atlas,
+  ;; band/curve textures and the coverage solve all come from SlugHorn.
+  (atlas/with-atlas [a {}]
+    (path/with-path [p]
+      (path/path-command! p [:rect 0 0 3.2 2.0])
+      (atlas/define-shape! a p :plane))
+    (atlas/build! a)
+    (cpp/feedback.gl.init)
+    (let [source (visuals/fragment-source 48)
+          atlas-ref (cpp/* (cpp/unbox (:* cpp/slughorn.Atlas) @a))
+          w (cpp/new cpp/feedback.gl.Window atlas-ref source 48)
+          box (cpp/box w)]
+      (try
+        (window-loop w box poll-gl draw-gl! frames capture)
+        (finally (cpp/delete (cpp/unbox (:* cpp/feedback.gl.Window) box)))))))
 
 (defn -main [& args]
-  (let [{:keys [frames capture]} (options args)]
-    (cpp/feedback.init)
-    (let [w (cpp/new cpp/feedback.Window) box (cpp/box w)]
-      (try
-        (geometry! box)
-        (cpp/.show w)
-        (loop [state (m/initial) n 1]
-          (when-not frames (cpp/.startFrame w))
-          ;; Time only the full-tail part of a bounded run, excluding JIT startup.
-          (when (and frames (= n 61)) (cpp/.startBenchmark w))
-          (cpp/QCoreApplication.processEvents)
-          (when (cpp/.isVisible w)
-            (let [s (m/advance! (poll box state) (if frames m/tick (cpp/.elapsed w)))]
-              (draw! box s)
-              (if (= n frames)
-                (do (when (> n 60)
-                      (println "Uncapped render FPS (after 60 warm-up frames):" (cpp/.benchmarkFps w (- n 60))))
-                    (when (and capture (not (cpp/.capture w capture)))
-                      (throw (ex-info "could not write capture" {:path capture}))))
-                (do (when-not frames (cpp/.paceFrame w)) (recur s (inc n)))))))
-        (finally (cpp/delete w))))))
+  (let [{:keys [frames capture gl]} (options args)]
+    (if gl
+      (gl-main! frames capture)
+      (qt-main! frames capture))))

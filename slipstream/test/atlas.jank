@@ -1,5 +1,15 @@
 (require '[slipstream.core :as path] '[slipstream.atlas :as atlas])
 
+(defn near? [a b] (< (abs (- a b)) 0.0001))
+
+(def mesh-attrs-check
+  {:position {:location 0 :offset 0 :size 3 :type :float}
+   :color {:location 1 :offset 12 :size 4 :type :float}
+   :em-coord {:location 2 :offset 28 :size 4 :type :float}
+   :band-transform {:location 3 :offset 44 :size 4 :type :float}
+   :shape-data {:location 4 :offset 60 :size 4 :type :float}
+   :effect-id {:location 5 :offset 76 :size 1 :type :float}})
+
 (atlas/with-atlas [a {:texture-width 512 :curve-precision 16}]
   (assert (not (atlas/built? a)))
   (path/with-path [p]
@@ -8,9 +18,55 @@
   (atlas/build! a)
   (assert (atlas/built? a))
   (doseq [kind [:curve :band]]
-    (let [{:keys [width height byte-count]} (atlas/texture-info a kind)]
+    (let [{:keys [width height byte-count format]} (atlas/texture-info a kind)]
       (assert (= width 512))
       (assert (pos? height))
-      (assert (pos? byte-count)))))
+      (assert (pos? byte-count))
+      (assert (= (case kind :curve :rgba16f :band :rg16ui) format))))
+  (let [box (atlas/shape a :box)]
+    (assert (map? box))
+    (assert (nil? (atlas/shape a :missing)))
+    (assert (= :default (:origin-type box)))
+    (assert (and (integer? (:band-tex-x box)) (integer? (:band-tex-y box))))
+    (assert (and (near? 0 (:origin-x box)) (near? 0 (:origin-y box))))
+    (let [m (atlas/mesh a [{:key :box :color [1 1 1 1] :at [0 0 0] :scale 1}])]
+      (assert (= 4 (:vertex-count m)))
+      (assert (= 6 (:index-count m)))
+      (assert (= 80 (:stride m)))
+      (assert (= [0 1 2 0 2 3] (:indices m)))
+      (assert (= mesh-attrs-check (:attributes m))))
+    (let [{:keys [vertices stride]} (atlas/mesh a [{:key :box}])]
+      ;; One vertex is mesh-stride/4 floats; offsets match the attribute table.
+      (assert (= 80 stride))
+      (assert (= 80 (count vertices)))
+      (let [v (partition 20 vertices)
+            quad (mapv (fn [corner] [(nth corner 0) (nth corner 1)]) v)
+            em (fn [corner] [(nth corner 7) (nth corner 8)])
+            uv (fn [corner] [(nth corner 9) (nth corner 10)])
+            [x0 y0] (first quad)
+            [x1 y1] (nth quad 2)]
+        ;; Quad corners: bearing-relative metrics, expanded by 0.01 in world
+        ;; and em space, with the (0,0),(1,0),(1,1),(0,1) uv progression.
+        (assert (near? x0 (+ (:bearing-x box) -0.01)))
+        (assert (near? y0 (+ (:bearing-y box) (- (:height box)) -0.01)))
+        (assert (near? x1 (+ (:bearing-x box) (:width box) 0.01)))
+        (assert (near? y1 (+ (:bearing-y box) 0.01)))
+        (assert (= [[0 0] [1 0] [1 1] [0 1]] (mapv uv v)))
+        (assert (near? (first (em (first v))) (+ (:bearing-x box) -0.01)))
+        (assert (near? (second (em (first v)))
+                       (+ (:bearing-y box) (- (:height box)) -0.01)))
+        ;; Band transform and shape data slots carry the shape's band fields.
+        (assert (near? (nth (first v) 11) (:band-scale-x box)))
+        (assert (near? (nth (first v) 15) (:band-tex-x box)))
+        (assert (near? (nth (first v) 19) 0))))
+    ;; Scale, translation and effect ids flow into the mesh; unknown keys skip.
+    (let [m (atlas/mesh a [{:key :box :at [1 2 0] :scale 2 :effect-id 7}
+                           {:key :missing :color [0 0 0 1]}])]
+      (assert (= 4 (:vertex-count m)))
+      (assert (near? (nth (:vertices m) 0) (+ (* 2 1) (* 2 (:bearing-x box)) -0.02)))
+      (assert (near? (nth (:vertices m) 19) 7)))
+    (assert (try (atlas/mesh a [{:key :box :color [1 1 1]}])
+                 false (catch cpp/jank.runtime.object_ref _ true)))
+    (assert (= 0 (:vertex-count (atlas/mesh a []))))))
 
 (println "Slipstream atlas tests passed")

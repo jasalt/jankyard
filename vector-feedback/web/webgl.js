@@ -1,46 +1,94 @@
-// Upload the host-Jank contours once. Draw one line list per history matrix.
-function makeGLRenderer(gl, contours) {
+// The build-time Slug asset: the same picture-plane quad and band/curve
+// textures the desktop GL window uploads, plus the picture-plane fragment
+// hook. The browser draws real Slug geometry instead of sampling contours.
+function makeSlugRenderer(gl, asset, hook) {
   function shader(type, source) {
     const sh=gl.createShader(type);
     gl.shaderSource(sh,source); gl.compileShader(sh);
     if (!gl.getShaderParameter(sh,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(sh));
     return sh;
   }
-  const program=gl.createProgram();
-  gl.attachShader(program,shader(gl.VERTEX_SHADER,`attribute vec2 point;
-    uniform mat3 camera; uniform vec2 scale;
-    uniform float age,time; varying lowp vec3 color;
+  const vertexSource=`attribute vec3 a_position;
+    attribute vec4 a_color;
+    attribute vec4 a_emCoord;
+    attribute vec4 a_bandTransform;
+    attribute vec4 a_shapeData;
+    attribute float a_effectId;
+    uniform mat4 u_mvp;
+    varying vec2 v_emCoord;
+    varying vec4 v_color;
+    flat out vec4 v_bandTransform;
+    flat out vec4 v_shapeData;
     void main() {
-      vec3 p=vec3(point,1.0)*camera; // row-major model, column-major uniform
-      float gain=1.224*pow(.955,age);
-      color=1.0-exp(-gain*(.55+.45*cos(age*.13+time*.12+vec3(0.,2.1,4.2))));
-      // z <= w clips the segment against the same w >= 1e-5 near plane as Canvas.
-      gl_Position=vec4(scale*p.xy,2e-5-p.z,p.z);
-    }`));
-  gl.attachShader(program,shader(gl.FRAGMENT_SHADER,`precision mediump float;
-    varying lowp vec3 color; void main() { gl_FragColor=vec4(color,1.0); }`));
+      v_emCoord = a_emCoord.xy;
+      v_color = a_color;
+      v_bandTransform = a_bandTransform;
+      v_shapeData = a_shapeData;
+      gl_Position = u_mvp * vec4(a_position, 1.0);
+    }`;
+  const fragmentSource=hook;
+  const program=gl.createProgram();
+  gl.attachShader(program,shader(gl.VERTEX_SHADER,vertexSource));
+  gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fragmentSource));
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
-  const vertices=[];
-  for(const path of contours) for(let i=1;i<path.length;i++) vertices.push(...path[i-1],...path[i]);
-  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  const uMvp=gl.getUniformLocation(program,'u_mvp'), uDecay=gl.getUniformLocation(program,'u_decay'), uTime=gl.getUniformLocation(program,'u_time');
+  const uFrames=[];
+  for(let i=0;i<78;i++) uFrames.push(gl.getUniformLocation(program,'u_frame'+i));
+  const curve=asset.curve, band=asset.band;
+  const texCurve=uploadTexture(gl,curve), texBand=uploadTexture(gl,band);
+  gl.uniform1i(gl.getUniformLocation(program,'u_curveTexture'),0);
+  gl.uniform1i(gl.getUniformLocation(program,'u_bandTexture'),1);
+  gl.uniform1i(gl.getUniformLocation(program,'u_textureWidth'),band.width);
+  const vertices=asset.vertices, indices=asset.indices;
+  const vbo=gl.createBuffer(), ebo=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,vbo);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW);
-  const point=gl.getAttribLocation(program,'point');
-  gl.enableVertexAttribArray(point); gl.vertexAttribPointer(point,2,gl.FLOAT,false,0,0);
-  const uniform=name=>gl.getUniformLocation(program,name);
-  const scale=uniform('scale'), camera=uniform('camera'), age=uniform('age'), time=uniform('time');
-  gl.clearColor(2/255,3/255,6/255,1); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE,gl.ONE);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ebo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+  const stride=20*4;
+  const attrs=[['a_position',3,0],['a_color',4,12],['a_emCoord',4,28],['a_bandTransform',4,44],['a_shapeData',4,60],['a_effectId',1,76]];
+  for(const [name,size,offset] of attrs) {
+    const loc=gl.getAttribLocation(program,name);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,size,gl.FLOAT,false,stride,offset);
+  }
+  gl.disable(gl.BLEND);
+  const mvp=new Float32Array([0.625,0,0,0,0,1,0,0,0,0,-1,0,0,0,0,1]);
   const matrix=new Float32Array(9);
   return function draw(w,h,history,origin,count,seconds) {
     const s=Math.min(w/3.2,h/2);
-    gl.viewport(0,0,w,h); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform2f(scale,2*s/w,2*s/h);
-    gl.uniform1f(time,seconds);
-    for(let n=0;n<count;n++) {
-      const base=9*((origin+n)%78);
+    gl.viewport(0,0,w,h); gl.clearColor(0.006,0.012,0.024,1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniformMatrix4fv(uMvp,false,mvp);
+    gl.uniform1f(uDecay,0.955);
+    gl.uniform1f(uTime,seconds);
+    for(let i=0;i<count;i++) {
+      const base=9*((origin+i)%78);
       matrix.set(history.subarray(base,base+9));
-      gl.uniformMatrix3fv(camera,false,matrix); gl.uniform1f(age,n);
-      gl.drawArrays(gl.LINES,0,vertices.length/2);
+      gl.uniformMatrix3fv(uFrames[i],false,matrix);
     }
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,texCurve);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,texBand);
+    gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_SHORT,0);
   };
+}
+
+function uploadTexture(gl,texture) {
+  const tex=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,tex);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const bytes=Uint8Array.from(atob(texture.base64),c=>c.charCodeAt(0));
+  if(texture.format==='rgba32f') {
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,texture.width,texture.height,0,gl.RGBA,gl.FLOAT,bytes.buffer);
+  } else if(texture.format==='rgba16f') {
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,texture.width,texture.height,0,gl.RGBA,gl.HALF_FLOAT,bytes.buffer);
+  } else if(texture.format==='rg16ui') {
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RG16UI,texture.width,texture.height,0,gl.RG_INTEGER,gl.UNSIGNED_SHORT,bytes.buffer);
+  } else if(texture.format==='rgba16ui') {
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16UI,texture.width,texture.height,0,gl.RGBA_INTEGER,gl.UNSIGNED_SHORT,bytes.buffer);
+  } else throw Error('unsupported texture format '+texture.format);
+  return tex;
 }

@@ -25,3 +25,30 @@ first, full = ink(1), ink(48)
 assert full > 3*first > 0, (first, full)
 print(f'Feedback captures passed ({first} -> {full} lit pixels)')
 PY
+
+# Optional Slipstream GL path: real OpenGL 3.3, so it needs a software or
+# hardware context. Opt in with TEST_GL=1 (uses xvfb-run).
+if [[ -n ${TEST_GL:-} || -n ${DISPLAY:-} ]]; then
+  export TEST_GL=1
+  for n in 1 48; do
+    timeout 300 xvfb-run -a -s "-screen 0 1152x720x24" ./run --gl --frames "$n" --capture "$tmp/gl-$n.ppm"
+  done
+  python3 - "$tmp" <<'PY'
+import sys
+from pathlib import Path
+
+def ink(frame):
+    with (Path(sys.argv[1]) / f'gl-{frame}.ppm').open('rb') as f:
+        assert f.readline().strip() == b'P6'
+        w, h = map(int, f.readline().split())
+        assert f.readline().strip() == b'255'
+        pixels = f.read()
+        assert len(pixels) == 3*w*h
+        region = pixels[3*w*(h//8):3*w*(7*h//8)]
+        return sum(max(region[i:i+3]) > 25 for i in range(0,len(region),3))
+
+first, full = ink(1), ink(48)
+assert full > 3*first > 0, (first, full)
+print(f'GL captures passed ({first} -> {full} lit pixels)')
+PY
+fi

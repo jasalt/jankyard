@@ -4,7 +4,25 @@
 ;; Compile the optional atlas implementation once, in this module only.
 (cpp/raw "#include <slughorn/slughorn.cpp>
 #include <slughorn/canvas.hpp>
-namespace slipstream { inline slughorn::Key named_key(std::string name) { return slughorn::Key(std::move(name)); } }")
+namespace slipstream {
+inline slughorn::Key named_key(std::string name) { return slughorn::Key(std::move(name)); }
+// Atlas::getShape returns std::optional<Atlas::Shape>; copy it into caller-owned
+// storage so Jank never holds an optional across the function boundary.
+inline bool find_shape(slughorn::Atlas& atlas, slughorn::Key key, slughorn::Atlas::Shape& out) {
+  auto found = atlas.getShape(std::move(key));
+  if(!found) return false;
+  out = std::move(*found);
+  return true;
+}
+inline int shape_origin_type(const slughorn::Atlas::Shape& shape) { return static_cast<int>(shape.origin.type); }
+inline slughorn::Point shape_origin_point(const slughorn::Atlas::Shape& shape) { return shape.origin.point; }
+// Borrowed, atlas-owned bytes: valid only while the atlas is alive and not
+// rebuilt. Used by build-time asset export, not by long-lived consumers.
+inline const uint8_t *texture_bytes(const slughorn::Atlas::TextureData &td) { return td.bytes.data(); }
+inline std::string texture_string(const slughorn::Atlas::TextureData &td) {
+  return std::string(reinterpret_cast<const char *>(td.bytes.data()), td.bytes.size());
+}
+}")
 
 (defn make-atlas [& [{:keys [texture-width curve-precision]
                       :or {texture-width 512 curve-precision 32} :as opts}]]
@@ -56,4 +74,152 @@ namespace slipstream { inline slughorn::Key named_key(std::string name) { return
   (let [a (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas))
         t (if (= kind :curve) (cpp/.getCurveTextureData a) (cpp/.getBandTextureData a))]
     {:width (cpp/.-width t) :height (cpp/.-height t)
-     :byte-count (cpp/.size (cpp/.-bytes t))}))
+     :byte-count (cpp/.size (cpp/.-bytes t))
+     :format (let [f (cpp/.-format t)]
+               (cond
+                 (= f cpp/slughorn.Atlas.TextureData.Format.RGBA32F) :rgba32f
+                 (= f cpp/slughorn.Atlas.TextureData.Format.RGBA16F) :rgba16f
+                 (= f cpp/slughorn.Atlas.TextureData.Format.RGBA16UI) :rgba16ui
+                 (= f cpp/slughorn.Atlas.TextureData.Format.RG16UI) :rg16ui
+                 :else (throw (ex-info "unsupported texture format" {:kind kind}))))}))
+
+(defn texture-bytes
+  "The built atlas's curve or band texture as a byte string. Bytes are read
+  while the atlas is alive; the returned string is owned by Jank, not by
+  SlugHorn. Used to export assets for renderers that cannot link SlugHorn."
+  [atlas kind]
+  (when-not (built? atlas) (throw (ex-info "build atlas before reading textures" {})))
+  (when-not (#{:curve :band} kind) (throw (ex-info "unknown texture kind" {:kind kind})))
+  (let [a (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas))
+        t (if (= kind :curve) (cpp/.getCurveTextureData a) (cpp/.getBandTextureData a))
+        n (cpp/.size (cpp/.-bytes t))
+        p (cpp/slipstream.texture_bytes t)]
+    (cpp/slipstream.texture_string t)))
+
+(def ^:private origin-types {0 :default 1 :centered 2 :pivot 3 :custom})
+
+(defn- key-name [key]
+  (if (keyword? key) (subs (str key) 1) key))
+
+(defn shape
+  "Metrics of a built shape, or nil when the key is unknown. Band fields
+  locate the shape's band header block in the band texture; bearing, width,
+  height and origin describe its em-space metrics, as computeQuad does."
+  [atlas key]
+  (when-not (built? atlas) (throw (ex-info "build atlas before reading shapes" {})))
+  (when-not (or (keyword? key) (string? key))
+    (throw (ex-info "expected a named shape key" {:key key})))
+  (let [a (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas))
+        s (cpp/slughorn.Atlas.Shape.)]
+    (when (cpp/slipstream.find_shape (cpp/* a) (cpp/slipstream.named_key (key-name key)) s)
+      (let [bearing (cpp/.-bearing s)
+            origin (cpp/slipstream.shape_origin_point s)
+            origin-type (get origin-types (cpp/slipstream.shape_origin_type s))]
+        (when-not origin-type (throw (ex-info "unknown origin type" {:key key})))
+        {:band-tex-x (cpp/.-bandTexX s) :band-tex-y (cpp/.-bandTexY s)
+         :band-max-x (cpp/.-bandMaxX s) :band-max-y (cpp/.-bandMaxY s)
+         :band-scale-x (cpp/.-bandScaleX s) :band-scale-y (cpp/.-bandScaleY s)
+         :band-offset-x (cpp/.-bandOffsetX s) :band-offset-y (cpp/.-bandOffsetY s)
+         :bearing-x (cpp/.-x bearing) :bearing-y (cpp/.-y bearing)
+         :width (cpp/.-width s) :height (cpp/.-height s) :advance (cpp/.-advance s)
+         :stroke-radius (cpp/.-strokeRadius s)
+         :origin-type origin-type :origin-x (cpp/.-x origin) :origin-y (cpp/.-y origin)}))))
+
+(def mesh-stride 80)
+
+(def mesh-attributes
+  "Vertex attribute table for mesh. Matches upstream Slipstream's layout:
+  position, color, em coordinates, band transform, band texture location and
+  the per-layer effect id, packed as 20 floats per vertex."
+  {:position {:location 0 :offset 0 :size 3 :type :float}
+   :color {:location 1 :offset 12 :size 4 :type :float}
+   :em-coord {:location 2 :offset 28 :size 4 :type :float}
+   :band-transform {:location 3 :offset 44 :size 4 :type :float}
+   :shape-data {:location 4 :offset 60 :size 4 :type :float}
+   :effect-id {:location 5 :offset 76 :size 1 :type :float}})
+
+(defn- mesh-layer [layer]
+  (when-not (map? layer) (throw (ex-info "mesh layer must be a map" {:layer layer})))
+  (let [{:keys [key color at scale effect-id]
+         :or {color [1 1 1 1] at [0 0] scale 1 effect-id 0}} layer]
+    (when-not (or (keyword? key) (string? key))
+      (throw (ex-info "mesh layer requires a named shape key" {:layer layer})))
+    (when-not (and (vector? color) (= 4 (count color)) (every? number? color))
+      (throw (ex-info "mesh layer color must have four components" {:layer layer})))
+    (when-not (and (vector? at) (<= 2 (count at) 3) (every? number? at))
+      (throw (ex-info "mesh layer position must be a two- or three-component vector"
+                     {:layer layer})))
+    (when-not (and (number? scale) (pos? scale))
+      (throw (ex-info "mesh layer scale must be positive" {:layer layer})))
+    (when-not (and (integer? effect-id) (<= 0 effect-id 0xffffffff))
+      (throw (ex-info "mesh layer effect id must be an unsigned 32-bit integer" {:layer layer})))
+    {:key key :color (vec color) :at (vec at) :scale (double scale) :effect-id effect-id}))
+
+(defn- mesh-vertex-fields
+  "Attribute slots shared by every corner of one shape: band transform, band
+  texture location and the per-layer effect id. Shape members are read by the
+  caller, where the C++ type is still in scope."
+  [band-scale-x band-scale-y band-offset-x band-offset-y
+   band-tex-x band-tex-y band-max-x band-max-y effect-id]
+  [band-scale-x band-scale-y band-offset-x band-offset-y
+   band-tex-x band-tex-y band-max-x band-max-y effect-id])
+
+(defn mesh
+  "Flattens explicit layers over a built atlas into the upstream mesh layout.
+  Each layer places one shape: :key names a shape, :color defaults to opaque
+  white, :at is the world-space [x y z?] transform, :scale defaults to 1 and
+  :effect-id selects a custom effect. Quad positions come from computeQuad
+  with a 0.01 * scale world expansion; em coordinates carry a raw 0.01
+  expansion. Unknown shape keys are skipped, as upstream does; every kept
+  layer costs four vertices and six indices."
+  [atlas layers]
+  (when-not (built? atlas) (throw (ex-info "build atlas before meshing" {})))
+  (when-not (sequential? layers)
+    (throw (ex-info "mesh expects a sequence of layer maps" {:layers layers})))
+  (let [a (cpp/unbox (:* cpp/slughorn.Atlas) (live atlas))
+        layers (mapv mesh-layer layers)]
+    (loop [pending layers vertices [] indices [] base 0]
+      (if (seq pending)
+        (let [{:keys [key color at scale effect-id]} (first pending)
+              s (cpp/slughorn.Atlas.Shape.)]
+          (if (cpp/slipstream.find_shape (cpp/* a) (cpp/slipstream.named_key (key-name key)) s)
+            (do (when (> (+ base 4) 65536)
+                  (throw (ex-info "mesh exceeds the 65536-vertex unsigned-short index limit"
+                                 {:key key})))
+                (let [[tx ty tz] (mapv double (concat at [0]))
+                      q (cpp/.computeQuad s
+                          (cpp/slughorn.Transform. (cpp/float tx) (cpp/float ty) (cpp/float tz))
+                          (cpp/float scale))
+                      e (* 0.01 scale)
+                      x0 (- (cpp/.-x0 q) e) y0 (- (cpp/.-y0 q) e)
+                      x1 (+ (cpp/.-x1 q) e) y1 (+ (cpp/.-y1 q) e)
+                      bearing (cpp/.-bearing s)
+                      width (cpp/.-width s) height (cpp/.-height s)
+                      em-x0 (- (cpp/.-x bearing) 0.01)
+                      em-y0 (- (cpp/.-y bearing) height 0.01)
+                      em-x1 (+ (cpp/.-x bearing) width 0.01)
+                      em-y1 (+ (cpp/.-y bearing) 0.01)
+                      color (mapv double color)
+                      fields (mesh-vertex-fields
+                               (cpp/.-bandScaleX s) (cpp/.-bandScaleY s)
+                               (cpp/.-bandOffsetX s) (cpp/.-bandOffsetY s)
+                               (cpp/.-bandTexX s) (cpp/.-bandTexY s)
+                               (cpp/.-bandMaxX s) (cpp/.-bandMaxY s) effect-id)
+                      vertex (fn [px py em-x em-y u v]
+                               (into [px py 0] (concat color [em-x em-y u v] fields)))]
+                  (recur (rest pending)
+                    (reduce into vertices
+                      [(vertex x0 y0 em-x0 em-y0 0 0)
+                       (vertex x1 y0 em-x1 em-y0 1 0)
+                       (vertex x1 y1 em-x1 em-y1 1 1)
+                       (vertex x0 y1 em-x0 em-y1 0 1)])
+                    (into indices [base (+ base 1) (+ base 2)
+                                   base (+ base 2) (+ base 3)])
+                    (+ base 4))))
+            (recur (rest pending) vertices indices base)))
+        {:vertex-count (quot (count vertices) 20)
+         :index-count (count indices)
+         :stride mesh-stride
+         :vertices vertices
+         :indices indices
+         :attributes mesh-attributes}))))
