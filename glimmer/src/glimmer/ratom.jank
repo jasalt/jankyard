@@ -36,7 +36,7 @@
   delegate to the host for everything else (plain atoms, volatiles, futures,
   promises, delays)."
   (:refer-clojure :exclude [atom deref reset! swap!])
-  (:include "chrono" "thread"))
+  (:include "unistd.h"))
 
 ;; --- host primitives, captured before any rebind -----------------------------
 ;; All host-atom mutation inside this file goes through them so the rebind below
@@ -191,9 +191,6 @@
     [result (host-deref cells)]))
 
 ;; --- the dispatching deref / reset! / swap! ----------------------------------
-(cpp/raw "inline void glimmer_ratom_sleep_ms(long ms)
-          { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }")
-
 (def ^:private blocking-types #{(type (promise)) (type (future nil))})
 
 (defn- deref-blocking
@@ -207,7 +204,7 @@
         (cond
           (realized? x) (host-deref x)
           (>= (#'clojure.core/current-time) deadline) timeout-val
-          :else (do (cpp/glimmer_ratom_sleep_ms 1) (recur)))))
+          :else (do (cpp/usleep 1000) (recur)))))
     (host-deref x)))
 
 (defn deref
