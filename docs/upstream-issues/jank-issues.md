@@ -19,6 +19,7 @@ draft and a reproduction in the dated directories here (see the last section).
 | [#589](https://github.com/jank-lang/jank/issues/589) Add preprocessor function-style macro support | `GTK_WINDOW()` and the like need a `cpp/raw` helper (`gtk-test`). | GTK's cast macros work from jank. |
 | [#1198](https://github.com/jank-lang/jank/issues/1198) AOT: `cpp/raw` conversion traits missing in some translation units, [#1209](https://github.com/jank-lang/jank/issues/1209) "Failed to materialize symbols" with `cpp/raw` | Why glimmer-qt keeps C++ shared between namespaces in headers (`bridge.hpp`, `reflect.hpp`, `automation.hpp`), not in `cpp/raw`. | `cpp/raw` becomes an option for shared C++. |
 | [#1208](https://github.com/jank-lang/jank/issues/1208) Arithmetic inconsistencies (overflow) | jank-time-tracker does its calendar maths in C++, since products of 32-bit-sized operands overflow. | That code can move to jank. |
+| [#1186](https://github.com/jank-lang/jank/issues/1186) Unqualified C function call resolves to a same-named local, failing codegen | jank-time-tracker's `config/getenv` calls C's `getenv` through a helper named `env-value`. `cpp/std.getenv` doesn't avoid it: global functions are generated unqualified, also through `std::`. A comment with that is drafted here (see the last section). | `getenv` can call `cpp/getenv` directly. |
 | [#635](https://github.com/jank-lang/jank/issues/635) Pending port (includes `promise`, `sorted-map-by`, `with-out-str`) | glimmer implements `(deref promise ms fallback)` itself, by polling. | |
 | [#854](https://github.com/jank-lang/jank/issues/854) JIT-compiled headers and thread_local destructors may segfault on exit | Related to the teardown race drafted here, by a different mechanism (exit handlers, not `llvm_shutdown`). | |
 | [#1184](https://github.com/jank-lang/jank/issues/1184), [#1180](https://github.com/jank-lang/jank/issues/1180) nREPL crashes on macOS | Not hit (Linux only so far). Matters if `gui-dev` is used on macOS. | |
@@ -61,6 +62,12 @@ jank-time-tracker's REPL, `brepl < file.jank` replaces `brepl -f`, which needs
 | [`2026-12-02-jank-string-nth-bytes`](2026-12-02-jank-string-nth-bytes/) | `nth` on a string returns one byte of a multi-byte character, which `int` converts to 0 |
 | [`2026-12-02-jank-string-literal-array-param`](2026-12-02-jank-string-literal-array-param/) | A string literal passed to a `const char (&)[N]` parameter fails to compile: the generated C++ passes a `const char *` |
 | [`2026-12-02-jank-struct-hidden-by-function`](2026-12-02-jank-struct-hidden-by-function/) | A C struct named like a function (`struct stat`, `struct sigaction`) can't be used from jank |
+
+A comment for an existing issue, with its reproduction:
+
+| Directory | Issue |
+|---|---|
+| [`2026-12-02-jank-1186-global-function-comment`](2026-12-02-jank-1186-global-function-comment/) | [#1186](https://github.com/jank-lang/jank/issues/1186): global C functions are generated unqualified, also through `std::`, so qualifying the call doesn't help |
 
 Each was reproduced on 2026-12-02 with jank built from `main` at `15a4be9`
 (2026-11-27), clang and LLVM 23.1.0, Fedora 44 x86_64.

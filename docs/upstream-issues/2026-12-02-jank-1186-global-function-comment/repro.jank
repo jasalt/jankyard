@@ -1,0 +1,18 @@
+;; A call to a C++ function in a named namespace is generated qualified and
+;; works inside a jank fn of the same name. A global function, also when
+;; reached through std::, is generated unqualified and the fn shadows it.
+(ns repro
+  (:include "cstdlib"))
+
+(cpp/raw "
+inline int twice(int const x) { return 2 * x; }
+namespace lib { inline int thrice(int const x) { return 3 * x; } }
+")
+
+(doseq [[label form] [["lib::thrice in fn thrice" "(do (defn thrice [x] (cpp/lib.thrice (cpp/cast cpp/int x))) (thrice 14))"]
+                      ["::twice in fn twice" "(do (defn twice [x] (cpp/twice (cpp/cast cpp/int x))) (twice 21))"]
+                      ["std::getenv in fn getenv" "(do (defn getenv [n] (some? (cpp/box (cpp/std.getenv n)))) (getenv \"HOME\"))"]
+                      ["std::getenv, parameter getenv" "(do (defn f [getenv] (some? (cpp/box (cpp/std.getenv getenv)))) (f \"HOME\"))"]]]
+  (println label "=>"
+           (try (eval (read-string form))
+                (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e)))))))
