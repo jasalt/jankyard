@@ -5,12 +5,12 @@ Upstream: [jank-lang/jank issues](https://github.com/jank-lang/jank/issues).
 Duplicate check: no match among the 460 jank issues (83 open), searched by
 title and body on 2026-12-02 (cast, downcast, enum). Related, closed: [#482](https://github.com/jank-lang/jank/issues/482) (`void*` to `char*`), [#488](https://github.com/jank-lang/jank/issues/488) (type casting mismatch).
 
-Local context: glimmer-qt keeps widgets as `QWidget*`, and every operation that
-needs a `QBoxLayout*` or `QSplitter*` is a small C++ helper in a header,
-because jank can't downcast. Its font weight and size policy setters, and
-jank-time-tracker's permission bits, stayed in C++ because `cpp/cast` refused
-`int` to `QFont::Weight` and `std::filesystem::perms` to `int`. `cpp/unsafe-cast`
-does those two.
+Local context: glimmer-qt keeps widgets as `QWidget*`. Its operations that
+need a `QBoxLayout*` or `QSplitter*` were C++ helpers until a workaround turned
+up for QObject classes (see Additional context). Its font weight and size
+policy setters, and jank-time-tracker's permission bits, stayed in C++ because
+`cpp/cast` refused `int` to `QFont::Weight` and `std::filesystem::perms` to
+`int`. `cpp/unsafe-cast` does those two.
 
 Everything needed is in this directory. Run `./run.sh`, with `JANK=/path/to/jank`
 if `jank` isn't on `PATH`.
@@ -143,8 +143,18 @@ check for `static_cast` could decide this.
 With Qt, `qobject_cast<T>` is the checked alternative to a downcast, but
 calling it from jank hits a separate problem: there seems to be no way to pass
 explicit template arguments to a free function template (drafted alongside
-this one, `2026-12-02-jank-explicit-function-template-args`). Together they
-leave no way to downcast from jank.
+this one, `2026-12-02-jank-explicit-function-template-args`). A member
+template can take them, though, and for QObject classes
+`QVariant::value<T *>()` checks the class as `qobject_cast` does:
+
+```clojure
+(let [e (#cpp (QVariant.value (:* QLineEdit)) (cpp/QVariant.fromValue w))]
+  ;; nullptr unless w is a QLineEdit
+  ...)
+```
+
+glimmer-qt downcasts that way now. It doesn't help for classes outside Qt's
+meta-object system, such as `circle` above.
 
 ## I acknowledge that
 - [ ] I have searched the jank repository (both open and closed Issues) and confirm this is not a duplicate of an existing issue.
