@@ -1,0 +1,5 @@
+(ns repro.core
+  (:include "answer.hpp"))
+
+(defn -main [& _]
+  (println "answer:" (cpp/answer)))

@@ -1,0 +1,14 @@
+;; The same, ending with exit().
+(ns exit
+  (:include "cstdlib"))
+
+(defn work []
+  (loop [i 0]
+    (when (< i 1000000)
+      (eval (list 'fn [] i))
+      (recur (inc i)))))
+
+(future (work))
+(eval '(defn warm [] 1))
+(println "main program done; calling exit()")
+(cpp/exit 0)

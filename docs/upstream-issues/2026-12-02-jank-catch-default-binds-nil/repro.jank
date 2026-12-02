@@ -1,0 +1,14 @@
+;; (catch :default e ...) catches all three kinds of exception jank code can
+;; throw, but binds e to nil, so it can't be inspected or rethrown.
+(ns repro)
+
+(println "a thrown value:   " (pr-str (try (throw (ex-info "boom" {:a 1})) (catch :default e e))))
+(println "a runtime error:  " (pr-str (try (cpp/cast cpp/int (str "one")) (catch :default e e))))
+(println "a C++ exception:  " (pr-str (try (+ 1 "one") (catch :default e e))))
+(println "rethrown, caught: "
+         (pr-str (try
+                   (try (throw (ex-info "boom" {:a 1}))
+                        (catch :default e (throw e)))
+                   (catch cpp/jank.runtime.object_ref e [:object_ref e])
+                   (catch cpp/jank.error_ref e [:error_ref (str (.-message (cpp/* e)))])
+                   (catch cpp/std.exception e [:std.exception (str (.what e))]))))

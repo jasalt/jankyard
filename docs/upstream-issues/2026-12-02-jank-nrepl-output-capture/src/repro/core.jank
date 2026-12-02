@@ -1,0 +1,16 @@
+(ns repro.core
+  "An nREPL server, and a background thread writing a line to stderr every
+  200 ms, as a GUI thread or a worker might."
+  (:require [jank.nrepl.server.core :as nrepl])
+  (:include "cstdio" "unistd.h"))
+
+(defn -main [& _]
+  (when-let [err @(nrepl/background-main)]
+    (throw err))
+  (future
+    (loop [i 0]
+      (when (< i 300)
+        (cpp/fputs (str "background line " i "\n") cpp/stderr)
+        (cpp/usleep 200000)
+        (recur (inc i)))))
+  (cpp/usleep 60000000))

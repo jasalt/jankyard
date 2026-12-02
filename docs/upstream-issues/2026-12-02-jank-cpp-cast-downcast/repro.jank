@@ -1,0 +1,19 @@
+;; Downcasting a base-class pointer to a derived-class pointer, which C++
+;; static_cast allows, is rejected by both cpp/cast and cpp/unsafe-cast.
+(ns repro)
+
+(cpp/raw "
+struct shape { virtual ~shape() = default; };
+struct circle : shape { int radius{ 42 }; };
+inline shape *make_shape() { return new circle{}; }
+/* The same downcast, in C++: compiles and works. */
+inline int radius_in_cpp(shape * const s) { return static_cast<circle *>(s)->radius; }
+")
+
+(println "in C++:" (cpp/radius_in_cpp (cpp/make_shape)))
+
+(doseq [[label form] [["cpp/cast" "(let [c (cpp/cast (:* cpp/circle) (cpp/make_shape))] (.-radius c))"]
+                      ["cpp/unsafe-cast" "(let [c (cpp/unsafe-cast (:* cpp/circle) (cpp/make_shape))] (.-radius c))"]]]
+  (println label "=>"
+           (try (eval (read-string form))
+                (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e)))))))

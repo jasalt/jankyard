@@ -1,0 +1,17 @@
+;; The same, ending with _exit(), which skips both the JIT teardown and the
+;; exit handlers. (exit() is not enough: its handlers abort the process while
+;; the future is still evaluating.)
+(ns workaround
+  (:include "cstdio" "unistd.h"))
+
+(defn work []
+  (loop [i 0]
+    (when (< i 1000000)
+      (eval (list 'fn [] i))
+      (recur (inc i)))))
+
+(future (work))
+(eval '(defn warm [] 1))
+(println "main program done; calling _exit()")
+(cpp/fflush cpp/stdout)
+(cpp/_exit 0)

@@ -1,0 +1,19 @@
+;; (.f x y) on a class with a member f(y) and a static f(a, b) is reported as
+;; ambiguous. In C++, x.f(y) can only mean the member: a static member called
+;; through an object doesn't take the object as an argument. QString::compare
+;; has this shape.
+(ns repro)
+
+(cpp/raw "
+struct text {
+  int f(text const &) const { return 1; }
+  static int f(text const &, text const &) { return 2; }
+};
+/* In C++: x.f(y) */
+inline int f_in_cpp() { text const x, y; return x.f(y); }
+")
+
+(println "in C++:" (cpp/f_in_cpp))
+(println "(.f x y) =>"
+         (try (eval (read-string "(let [x (cpp/text.) y (cpp/text.)] (.f x y))"))
+              (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e))))))

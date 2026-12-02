@@ -1,0 +1,10 @@
+;; The same loop with a branch that exits compiles.
+(ns control)
+
+(defn bounded []
+  (loop [i 0]
+    (when (< i 10)
+      (recur (inc i)))))
+
+(bounded)
+(println "defined and ran bounded")

@@ -1,0 +1,10 @@
+;; A loop whose body always recurs, with no branch that exits, fails to
+;; compile: the generated C++ has a `break` outside any loop. Run with --eager
+;; (functions are compiled lazily by default, on their first call).
+(ns repro)
+
+(defn forever []
+  (loop []
+    (recur)))
+
+(println "defined forever")

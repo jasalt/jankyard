@@ -1,0 +1,13 @@
+;; A future is JIT-compiling code when the main program ends. jank tears the
+;; JIT down as it returns, under that thread, which then segfaults.
+(ns repro)
+
+(defn work []
+  (loop [i 0]
+    (when (< i 1000000)
+      (eval (list 'fn [] i))
+      (recur (inc i)))))
+
+(future (work))
+(eval '(defn warm [] 1))
+(println "main program done; a future is still JIT-compiling")

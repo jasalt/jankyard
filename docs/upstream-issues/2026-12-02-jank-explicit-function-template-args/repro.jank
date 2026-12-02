@@ -1,0 +1,24 @@
+;; A free function template whose template argument can't be deduced has to be
+;; called with an explicit one, as qobject_cast<T>(o) is. There seems to be no
+;; way to do that from jank.
+(ns repro)
+
+(cpp/raw "
+struct shape { virtual ~shape() = default; };
+struct circle : shape { int radius{ 42 }; };
+inline shape *make_shape() { return new circle{}; }
+template <typename T>
+T *as(shape * const s) { return static_cast<T *>(s); }
+/* In C++: as<circle>(s) */
+inline int radius_in_cpp(shape * const s) { return as<circle>(s)->radius; }
+")
+
+(println "in C++:" (cpp/radius_in_cpp (cpp/make_shape)))
+
+(doseq [[label form] [["(#cpp (as circle) s)" "(let [s (cpp/make_shape)] (.-radius (#cpp (as circle) s)))"]
+                      ["((#cpp (as circle)) s)" "(let [s (cpp/make_shape)] (.-radius ((#cpp (as circle)) s)))"]
+                      ["(cpp/as (:* cpp/circle) s)" "(let [s (cpp/make_shape)] (.-radius (cpp/as (:* cpp/circle) s)))"]]]
+  (println label "=>"
+           (try (eval (read-string form))
+                (catch cpp/jank.error_ref e (str "error: " (.-message (cpp/* e))))
+                (catch cpp/jank.runtime.object_ref e (str "thrown: " (ex-message e))))))
