@@ -381,44 +381,12 @@ namespace glimmer_qt
     return w;
   }
 
-  /* A stack's or tabs' :current-index: kept on the container, since the pages
-   * may not be there yet, and set as soon as there is such a page. */
-  inline void set_current(QWidget * const p, int const i)
-  {
-    p->setProperty("_glimmer_current", i);
-    if(i >= 0 && i < p->property("count").toInt())
-    {
-      QSignalBlocker const block{ p };
-      p->setProperty("currentIndex", i);
-    }
-  }
-
-  /* Around a child operation: afterwards, a stack or tabs shows the page its
-   * :current-index gives, or else the index it showed before, rather than
-   * wherever inserting or removing pages moved it. A no-op for containers
-   * without a current index. */
-  struct current_kept
-  {
-    QWidget * const container;
-    QVariant const before{ container->property("currentIndex") };
-
-    ~current_kept()
-    {
-      if(!before.isValid()) return;
-      auto const want{ container->property("_glimmer_current") };
-      auto const i{ want.isValid() ? want.toInt() : before.toInt() };
-      if(i >= 0 && i < container->property("count").toInt())
-        container->setProperty("currentIndex", i);
-    }
-  };
-
   /* Take `child` out of `container` at once, and delete it later: reparenting
    * removes it from a splitter, a stack, tabs or a grid. The container's own
    * signals (a stack's currentChanged, ...) don't reach handlers meanwhile. */
   inline void detach(QWidget * const container, QWidget * const child)
   {
     QSignalBlocker const block{ container };
-    current_kept const keep{ container };
     child->hide();
     child->setParent(holder());
     child->deleteLater();
@@ -443,14 +411,12 @@ namespace glimmer_qt
   inline void stack_insert(QWidget * const p, QWidget * const c, int const i)
   {
     QSignalBlocker const block{ p };
-    current_kept const keep{ p };
     static_cast<QStackedWidget *>(p)->insertWidget(i, c);
   }
 
   inline void stack_move(QWidget * const p, QWidget * const c, int const i)
   {
     QSignalBlocker const block{ p };
-    current_kept const keep{ p };
     auto * const s{ static_cast<QStackedWidget *>(p) };
     s->removeWidget(c);
     s->insertWidget(i, c);
@@ -465,7 +431,6 @@ namespace glimmer_qt
   inline void tabs_insert(QWidget * const p, QWidget * const c, int const i)
   {
     QSignalBlocker const block{ p };
-    current_kept const keep{ p };
     static_cast<QTabWidget *>(p)->insertTab(i, c, c->property("_glimmer_tab").toString());
   }
 
@@ -473,7 +438,6 @@ namespace glimmer_qt
   inline void tabs_move(QWidget * const p, QWidget * const c, int const i)
   {
     QSignalBlocker const block{ p };
-    current_kept const keep{ p };
     auto * const t{ static_cast<QTabWidget *>(p) };
     t->tabBar()->moveTab(t->indexOf(c), i);
   }

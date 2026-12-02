@@ -152,15 +152,48 @@
                     #(cpp/glimmer_qt.splitter_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
                     #(cpp/glimmer_qt.splitter_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))))
 
+;; A stack's or tabs' :current-index is kept on the widget, as a dynamic
+;; property: the page may not be there yet, and inserting or removing pages
+;; moves Qt's current index.
+(defn- wanted-page [w]
+  (let [v (.property (ptr w) "_glimmer_current")]
+    (when (.isValid v) (.toInt v))))
+
+(defn- show-page!
+  "Show page `i` of a stack or tabs, if it has one."
+  [w i]
+  (when (and i (<= 0 i) (< i (reflect/read-prop w "count")))
+    (reflect/write-prop! w "currentIndex" "int" i)))
+
+(defn- set-current! [w i]
+  (.setProperty (ptr w) "_glimmer_current" (cpp/QVariant. (cpp/cast cpp/int i)))
+  (show-page! w i))
+
+(defn- keeping-page
+  "Child operations `ops` after which a stack or tabs shows the page its
+  :current-index gives, or else the one it showed before, rather than wherever
+  inserting or removing pages moved it."
+  [ops]
+  (into {} (map (fn [[k op]]
+                  [k (fn [parent & args]
+                       (let [before (reflect/read-prop parent "currentIndex")]
+                         (try
+                           (apply op parent args)
+                           (finally
+                             (show-page! parent (or (wanted-page parent) before))))))]))
+        ops))
+
 (def ^:private stack-children
-  (indexed-children #(cpp/glimmer_qt.stack_index (ptr %1) (ptr %2))
-                    #(cpp/glimmer_qt.stack_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
-                    #(cpp/glimmer_qt.stack_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3))))
+  (keeping-page
+    (indexed-children #(cpp/glimmer_qt.stack_index (ptr %1) (ptr %2))
+                      #(cpp/glimmer_qt.stack_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
+                      #(cpp/glimmer_qt.stack_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3)))))
 
 (def ^:private tab-children
-  (indexed-children #(cpp/glimmer_qt.tabs_index (ptr %1) (ptr %2))
-                    #(cpp/glimmer_qt.tabs_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
-                    #(cpp/glimmer_qt.tabs_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3))))
+  (keeping-page
+    (indexed-children #(cpp/glimmer_qt.tabs_index (ptr %1) (ptr %2))
+                      #(cpp/glimmer_qt.tabs_insert (ptr %1) (ptr %2) (cpp/cast cpp/int %3))
+                      #(cpp/glimmer_qt.tabs_move (ptr %1) (ptr %2) (cpp/cast cpp/int %3)))))
 
 (def ^:private form-children
   (assoc (indexed-children #(cpp/glimmer_qt.form_index (ptr %1) (ptr %2))
@@ -240,7 +273,7 @@
                                     :children form-children}))
 (def ^:private paged
   "A stack's or tabs' current page, by index, kept as the pages come and go."
-  {:current-index [#(cpp/glimmer_qt.set_current (ptr %1) (cpp/cast cpp/int %2)) 0]})
+  {:current-index [set-current! 0]})
 
 (register! :tabs (curate "QTabWidget" {:props paged :children tab-children}))
 (register! :splitter (curate "QSplitter" {:children splitter-children}))
