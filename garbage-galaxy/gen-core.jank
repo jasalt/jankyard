@@ -1,0 +1,19 @@
+(ns gen)
+(cpp/raw "
+#include <jank/runtime/context.hpp>
+#include <jank/runtime/obj/persistent_hash_map.hpp>
+#include <jank/util/cli.hpp>
+inline void gen_core_cpp(char const *path)
+{
+  using namespace jank::runtime;
+  jank::util::cli::opts.output_target = jank::util::cli::compilation_target::cpp;
+  auto &rt{ *__rt_ctx };
+  context::binding_scope const scope{ obj::persistent_hash_map::create_unique(
+    std::make_pair(rt.compile_files_var, jank_true),
+    std::make_pair(rt.current_ns_var, rt.find_ns(make_box<obj::symbol>(\"clojure.core\"))),
+    std::make_pair(rt.current_module_var, make_box(\"clojure.core\"))) };
+  rt.eval_file(path);
+}
+")
+(cpp/gen_core_cpp "@CORE@")
+(println "done")

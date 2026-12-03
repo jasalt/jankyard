@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Garbage Galaxy · jank on WebAssembly</title>
+<style>body{margin:0;background:#0b0716;color:#bbb;font:14px system-ui;display:grid;place-items:center;min-height:100vh}canvas{display:block;touch-action:none}p{text-align:center;max-width:min(960px,94vw)}a{color:#9cf}#log{white-space:pre-wrap}</style></head>
+<body><main>
+<canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+<p><b>Garbage Galaxy</b> — a neon arena survival game with a real BDWGC collector, AOT-compiled from jank to WebAssembly
+#if MEMORY64 == 1
+with 64-bit memory addressing (Memory64; try Chrome or Firefox, not Safari)
+#else
+with 32-bit memory addressing
+#endif
+. Move with WASD, aim and fire with the mouse, dash with Shift, pause with P, restart with Enter. Touch: drag the left half to move, touch the right half to fire, tap the pause icon to pause. · <a href="https://github.com/jasalt/jankyard/tree/master/jankyard/garbage-galaxy">Source</a></p><pre id="log"></pre></main>
+<script>
+var log = document.getElementById('log');
+var Module = { canvas: document.getElementById('canvas'), print: t => console.log(t),
+  printErr: t => { console.error(t); log.textContent += t + '\n'; } };
+// Touch input lives in the shell: raylib's emscripten touch callbacks do not
+// fire reliably for synthetic CDP touches, and the architecture keeps browser
+// input plumbing at this boundary anyway. Coordinates are in the canvas'
+// logical 960x540 space; gg_touch_* in main.cpp reads them.
+Module.ggTouches = [];
+function ggUpdateTouches(e) {
+  const r = Module.canvas.getBoundingClientRect();
+  Module.ggTouches = Array.from(e.targetTouches).map(t => [
+    (t.clientX - r.left) * 960 / r.width,
+    (t.clientY - r.top) * 540 / r.height]);
+}
+for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel'])
+  Module.canvas.addEventListener(name, ggUpdateTouches, { passive: true });
+window.addEventListener('blur', () => { Module.ggTouches = []; });
+</script>
+{{{ SCRIPT }}}
+</body></html>

@@ -1,0 +1,6 @@
+target/
+*.o
+index*.html
+!shell.html
+
+build.env

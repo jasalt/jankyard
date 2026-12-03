@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Garbage Galaxy: jank AOT game namespaces + static jank runtime + raylib/raygui
+# from the jank commons jars -> one offline self-contained index.html.
+# Adapted from ../jank-flappy-wasm/build (same pins, same wasm patch); the only
+# collector is the ordinary between-frame one, so no EM_BINARYEN_ROOT is needed.
+set -euo pipefail
+cd "$(dirname "$0")"
+: "${JANK:=jank}" "${JANK_SRC:?jank checkout}" "${INC:?jank include dir}" "${GC_SRC:?patched BDWGC}" "${GC_LIB:?wasm64 libgc.a}"
+MEMORY=${MEMORY:-lowered}
+case $MEMORY in
+  native64|lowered) ;;
+  *) echo 'MEMORY must be native64 or lowered' >&2; exit 2 ;;
+esac
+t=$PWD/target
+rt=$t/runtime
+o=$t/obj
+mkdir -p "$o" "$t/tp" "$t/rl"
+nsdir=src/org/jank_lang/garbage_galaxy
+
+# Upstream compiler+runtime sources plus the small wasm patch (threads off, no clang headers).
+if [[ ! -d $rt ]]; then
+  mkdir -p "$rt"
+  cp -r "$JANK_SRC/compiler+runtime"/{src,include} "$rt"
+  git -C "$rt" init -q
+  git -C "$rt" apply "$PWD/jank-wasm.patch"
+fi
+
+# Third-party sources at jank's submodule pins.
+tp() {
+  [[ -d $t/tp/$1 ]] && return
+  git init -q "$t/tp/$1"
+  git -C "$t/tp/$1" fetch -q --depth 1 "$2" "$3"
+  git -C "$t/tp/$1" checkout -q FETCH_HEAD
+}
+tp folly https://github.com/jank-lang/folly.git e54ca53d2d57dc8dd205873f93b5a2715b0fee5e
+tp cpptrace https://github.com/jank-lang/cpptrace 33a8348af776eb91c091390c0eb8a099cd1525b7
+tp zip https://github.com/jank-lang/zip.git 52d1c1d00831c4f10ef8a6bb12ae6bb3e57743b9
+tp isocline https://github.com/daanx/isocline.git 8d6dc1ef95b1b46711e66eb23d39d4467a0fcdac
+tp stduuid https://github.com/jank-lang/stduuid.git 3afe7193facd5d674de709fccc44d5055e144d7a
+tp json https://github.com/jank-lang/json 02dfbea39d94b8d19ddcd0eabfdc943a65bf3368
+
+# raylib 6.0 and raygui 5.0 from the same Clojars jars the desktop example depends on.
+jar() {
+  [[ -d $t/rl/$1 ]] && return
+  curl -fsSL "https://repo.clojars.org/org/jank-lang/commons/$1/$2/$1-$2.jar" -o "$t/rl/$1.jar"
+  echo "$3  $t/rl/$1.jar" | sha256sum -c --quiet
+  unzip -oq "$t/rl/$1.jar" -d "$t/rl/$1"
+  [[ $1 != raylib-sys ]] || { git -C "$t/rl/$1/lib/raylib" init -q &&
+    git -C "$t/rl/$1/lib/raylib" apply "$PWD/../emscripten-flappybird/raylib-memory64.patch"; }
+}
+jar raylib-sys 2026.10-1 c6363cf18a14391ad0cec95f45db08c542473a5924eabae1533a9782d2e1a1f0
+jar raygui-sys 2026.09-5 7b0afddaef0fb1a6e3150d69a1450852af937ea559073650d0e5630128f765a1
+rl=$t/rl/raylib-sys/lib/raylib/src
+rg=$t/rl/raygui-sys/lib/raygui/src
+
+# Flags mirror jank's CMake build of the static (no JIT) runtime; the prelude stands in for its PCH.
+base=(-m64 -O2 -DNDEBUG -std=gnu++20 -fexceptions -frtti -w
+  -DJANK_VERSION='"wasm"' -DJANK_CMAKE_BUILD_TYPE='"Release"' -DJANK_RESOURCE_DIR='"/"'
+  -DJANK_CLANG_PATH='""' -DJANK_CLANG_MAJOR_VERSION='"0"' -DJANK_CLANG_RESOURCE_DIR='""'
+  -DPOINTER_MASK=0x0000FFFFFFFFFFFF -DIMMER_HAS_LIBGC=1 -DIMMER_TAGGED_NODE=0 -DHAVE_CXX14=1
+  -DFOLLY_HAVE_JEMALLOC=0 -DFOLLY_HAVE_TCMALLOC=0 -DFOLLY_ASSUME_NO_JEMALLOC=1 -DFOLLY_ASSUME_NO_TCMALLOC=1
+  -I"$rt/include/cpp" -I"$GC_SRC/include" -isystem "$INC" -isystem "$t/tp/folly" -isystem "$t/tp/zip/src"
+  -isystem "$t/tp/cpptrace/include" -isystem "$t/tp/stduuid/include" -isystem "$t/tp/json/include"
+  -isystem "$t/tp/isocline/include")
+jf=(-include jank/prelude.hpp "${base[@]}")
+c=$t/tp/cpptrace/src
+ct=(-D__linux -DCPPTRACE_STATIC_DEFINE -DCPPTRACE_UNWIND_WITH_NOTHING -DCPPTRACE_GET_SYMBOLS_WITH_NOTHING
+  -DCPPTRACE_DEMANGLE_WITH_CXXABI -I"$c")
+rlf=(-DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 -DSUPPORT_MODULE_RMODELS=0 -DSUPPORT_MODULE_RAUDIO=0 -I"$rl")
+
+# Cached compile jobs: "object<TAB>flags-array-name<TAB>source", run in parallel.
+jobs=$t/jobs.tsv
+: >"$jobs"
+job() { [[ -f $o/$1.o ]] || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$jobs"; }
+while read -r s; do job "rt_$(tr / _ <<<"${s%.cpp}")" jf "$rt/$s"; done <runtime-sources.txt
+for s in ScopeGuard SharedMutex concurrency/CacheLocality synchronization/ParkingLot \
+  synchronization/SanitizeThread lang/SafeAssert lang/ToAscii system/ThreadId system/AtFork \
+  detail/Futex memory/folly_stubs; do
+  job "folly_${s//\//_}" base "$t/tp/folly/folly/$s.cpp"
+done
+for s in cpptrace ctrace exceptions formatting from_current logging options utils prune_symbol \
+  demangle/demangle_with_cxxabi symbols/symbols_core symbols/symbols_with_nothing \
+  unwind/unwind_with_nothing platform/memory_mapping snippets/snippet jit/jit_objects \
+  binary/module_base binary/object binary/safe_dl $(cd "$c" && ls utils/*.cpp utils/io/*.cpp); do
+  s=${s%.cpp}
+  job "ct_${s//\//_}" "base ct" "$c/$s.cpp"
+done
+job gc_badalc base "$GC_SRC/gc_badalc.cc"
+for m in rcore rshapes rtext rtextures; do job "rl_$m" rlf "$rl/$m.c"; done
+job raygui "rlf rg" "$t/rl/raygui-sys/raygui_impl.c"
+rg=(-I"$rg")
+
+# AOT clojure.core to C++: jank ships it only as a compiled-in load function.
+core=$(dirname "$INC")/src/jank/clojure/core.jank
+if [[ ! -f $t/core.cpp ]]; then
+  sed "s|@CORE@|$core|" gen-core.jank >"$t/gen-core.jank"
+  (cd "$t" && "$JANK" --target-dir "$t/coregen" run gen-core.jank)
+  cp "$(find "$t/coregen" -path '*/clojure/core.cpp')" "$t/core.cpp"
+fi
+job clojure_core jf "$t/core.cpp"
+
+run_job() {
+  local flags=() n
+  for n in $2; do local -n a=$n; flags+=("${a[@]}"); done
+  if [[ $3 == *.c ]]; then emcc -m64 -O2 "${flags[@]}" -c "$3" -o "$o/$1.o"
+  else em++ "${flags[@]}" -c "$3" -o "$o/$1.o"; fi
+}
+export -f run_job
+export o
+export base_s="$(declare -p base jf ct rlf rg)"
+echo "compiling $(wc -l <"$jobs") objects"
+tr '\t' '\n' <"$jobs" | xargs -r -d '\n' -n 3 -P "$(nproc)" bash -c 'eval "$base_s"; run_job "$@"' _
+
+mkdir -p "$t/src/org/jank_lang/garbage_galaxy"
+cp "$nsdir"/*.jank "$t/src/org/jank_lang/garbage_galaxy/"
+# The game namespaces. compile-module's cache accumulates stale flag-hashed
+# copies, so emit fresh each run; the four generated .cpp files always
+# recompile, which keeps dependency edits (web <- model) correct.
+rm -rf "$t/emit"
+for ns in model simulation render web; do
+  "$JANK" -I "$rl" "${rg[@]}" --target-dir "$t/emit" --module-path "$t/src" --output-target cpp \
+    compile-module "org.jank-lang.garbage-galaxy.$ns"
+  em++ "${jf[@]}" -I"$rl" "${rg[@]}" -c "$(find "$t/emit" -name "$ns.cpp" | head -1)" -o "$t/app_$ns.o"
+done
+
+link=()
+pack=(-sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0)
+out=index.html
+if [[ $MEMORY == lowered ]]; then
+  # Keep the C++ ABI (including 8-byte orefs); lower memory accesses at link time.
+  link+=(-sMEMORY64=2)
+else
+  out="index-native64.html"
+fi
+[[ $t/app_main.o -nt main.cpp ]] || \
+  em++ "${jf[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -I"$rl" -c main.cpp -o "$t/app_main.o"
+
+em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" "${link[@]}" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
+  -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB "${pack[@]}" \
+  -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_gg_debug,_jank_gg_checksum \
+  -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
+  --shell-file shell.html -o "$out"
+echo "$out: lowered=$([[ $MEMORY == lowered ]] && echo yes || echo no) collector=between-frame"

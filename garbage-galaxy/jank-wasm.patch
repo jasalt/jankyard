@@ -1,0 +1,74 @@
+diff --git a/src/cpp/jank/c_api.cpp b/src/cpp/jank/c_api.cpp
+index 28b95e9..d97fda9 100644
+--- a/src/cpp/jank/c_api.cpp
++++ b/src/cpp/jank/c_api.cpp
+@@ -1120,7 +1120,9 @@ extern "C"
+      * like strings, use the GC for allocations. It can still be configured later. */
+     GC_set_all_interior_pointers(1);
+     GC_init();
++#ifdef GC_THREADS
+     GC_allow_register_threads();
++#endif
+ 
+     {
+       GC_word bm[GC_BITMAP_SIZE(jank::runtime::obj::persistent_string)]{ 0 };
+diff --git a/src/cpp/jank/runtime/core.cpp b/src/cpp/jank/runtime/core.cpp
+index ebea535..19ec201 100644
+--- a/src/cpp/jank/runtime/core.cpp
++++ b/src/cpp/jank/runtime/core.cpp
+@@ -1107,18 +1107,22 @@ namespace jank::runtime
+        *
+        * We don't do this on macOS, since experimentation has found that BDWGC does it
+        * for us. */
++#ifdef GC_THREADS
+       if constexpr(jtl::current_platform != jtl::platform::macos_like)
+       {
+         GC_stack_base sb{};
+         GC_get_stack_base(&sb);
+         GC_register_my_thread(&sb);
+       }
++#endif
+       util::scope_exit const unregister{ [=]() {
+         __rt_ctx->unregister_future(ret);
++#ifdef GC_THREADS
+         if constexpr(jtl::current_platform != jtl::platform::macos_like)
+         {
+           GC_unregister_my_thread();
+         }
++#endif
+       } };
+ 
+       auto const bindings{ ret->bindings };
+@@ -1200,7 +1204,7 @@ namespace jank::runtime
+         break;
+     }
+ 
+-#if defined(JANK_MACOS_LIKE) || defined(JANK_WINDOWS_LIKE)
++#if defined(JANK_MACOS_LIKE) || defined(JANK_WINDOWS_LIKE) || defined(__EMSCRIPTEN__)
+     /* macOS doesn't have pthread_tryjoin_np, or any similar function, so we can only
+      * pthread_join, to get the cancellation state, which is blocking. So we just have
+      * to return false here. That means it's not currently possible to know if a thread
+diff --git a/src/cpp/jank/runtime/obj/deferred_cpp_function.cpp b/src/cpp/jank/runtime/obj/deferred_cpp_function.cpp
+index e5a5b25..2e12b6d 100644
+--- a/src/cpp/jank/runtime/obj/deferred_cpp_function.cpp
++++ b/src/cpp/jank/runtime/obj/deferred_cpp_function.cpp
+@@ -1,4 +1,6 @@
++#ifndef __EMSCRIPTEN__
+ #include <clang/Interpreter/Value.h>
++#endif
+ 
+ #include <jank/runtime/obj/deferred_cpp_function.hpp>
+ #include <jank/runtime/obj/jit_function.hpp>
+diff --git a/src/cpp/jank/util/environment.cpp b/src/cpp/jank/util/environment.cpp
+index 404851f..11059ea 100644
+--- a/src/cpp/jank/util/environment.cpp
++++ b/src/cpp/jank/util/environment.cpp
+@@ -97,6 +97,8 @@ namespace jank::util
+       return "";
+     }
+     return std::filesystem::canonical(path).string();
++#elif defined(__EMSCRIPTEN__)
++    return "/";
+ #elif defined(__linux__)
+     return std::filesystem::canonical("/proc/self/exe").string();
+ #elif defined(JANK_WINDOWS_LIKE)
