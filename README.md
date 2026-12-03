@@ -10,6 +10,7 @@ Experiments with [jank](https://jank-lang.org): GUI apps, library ports and jank
 | [`vector-feedback/`](vector-feedback/) | Picture Plane vector-feedback demo: native Qt, OpenGL and a wasm build |
 | [`emscripten-flappybird/`](emscripten-flappybird/) | raylib-jlt's Flappy Bird ported to wasm |
 | [`jank-flappy-wasm/`](jank-flappy-wasm/) | jank's own flappy-bird example on wasm |
+| [`garbage-galaxy/`](garbage-galaxy/) | Design for a neon arcade survival game and interactive GC observatory |
 | [`docs/`](docs/) | The C++/jank boundary and [upstream issue drafts](docs/upstream-issues/) |
 
 ## WASM demos
