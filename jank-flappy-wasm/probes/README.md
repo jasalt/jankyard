@@ -35,6 +35,25 @@ The WasmGC module imports the real Jank `jank_integer_create` / `jank_to_integer
 
 The GC heap was flat within each run. The wasm build leaks like desktop ([upstream draft](../../docs/upstream-issues/2026-12-03-jank-gc-objects-leak-native-memory/)). `ex-info` costs less per object here because cpptrace is built with `CPPTRACE_UNWIND_WITH_NOTHING`, so the trace is empty. The flappy-bird example creates neither object. One run each in Node 24.
 
+## Collecting inside running Jank code
+
+[`alloc-stress.cpp`](alloc-stress.cpp) runs `(count (into #{} (map str (range n))))` and then sums the string lengths, all in AOT `clojure.core`, so the live set is held only by wasm locals and the C stack while it runs. [`alloc-gc.cpp`](alloc-gc.cpp) wraps the `GC_malloc` family (`-Wl,--wrap=...`). After 16 MiB of allocation it uses Asyncify's `emscripten_scan_registers` to spill locals and collects with them as extra roots (shifted double copy, as in `MAIN=desktop`). Lowered memory, Node 24, n = 500,000 (n = 200,000 for `bdwgc`, which crashes either way):
+
+| Build / mode | Result | Time | Peak heap | Collections | GC total / max pause |
+|---|---|---:|---:|---:|---:|
+| plain, `off` (no collection) | correct, 1/1 | 2.3 s | 802 MiB | 0 | — |
+| plain, `bdwgc` (collector enabled, no local scan) | `null function or function signature mismatch`, 3/3 | — | — | — | — |
+| Asyncify, `off` | correct, 2/2 | 3.6–4.0 s | 802 MiB | 0 | — |
+| Asyncify, `async` | correct, 2/2 | 11.1–12.0 s | 314 MiB | 51 | 7.8–8.4 s / 300–333 ms |
+
+So allocation-time collection can work on wasm without compiler changes, but these hard limits remain:
+
+- **Asyncify costs about 1.6–1.7× before any collection.** It also nearly doubles the wasm size (9.0 vs 4.8 MB).
+- **Pauses are full stop-the-world marks** and grow with the live heap, up to 333 ms here. A single game frame cannot hide that. Incremental marking needs a write barrier, and BDWGC's `DEFAULT_VDB` does not provide one on wasm.
+- **Collection only happens at allocations.** It cannot interrupt a loop that doesn't allocate, and every caller of a wrapped allocator becomes an Asyncify unwind point.
+
+`bdwgc` crashing is the expected negative control: BDWGC alone doesn't see wasm locals. Interpreting the crash as a collected object's vtable being reused is an inference. The flappy-bird game avoids all of this by collecting between frames, where live data hangs off roots it registers.
+
 ## Compatibility checks
 
 After `SPLIT=1 ./build`, from the same directory:

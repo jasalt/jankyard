@@ -63,6 +63,8 @@ The copies must stay in memory. An earlier version wrote them to a static buffer
 
 This gives correct roots only at points where every live jank frame is suspended in an Asyncify-instrumented import. It is not the general case: a collection triggered by an allocation inside running jank code still can't see that code's wasm locals. JSPI provides no such range at all (see the [flappy-bird README](../../../../jank-flappy-wasm/README.md#garbage-collection-what-is-rooted-and-why-it-is-safe)).
 
+**Allocation-time collection:** wrapping the `GC_malloc` family with the same Asyncify scan collects correctly *inside* running AOT `clojure.core` code (2/2 runs, 51 collections, peak heap 802 → 314 MiB), where plain BDWGC crashes 3/3. Limits: Asyncify alone costs ~1.7× runtime and ~2× wasm size, and stop-the-world pauses reached 333 ms. See the [probe](../../../../jank-flappy-wasm/probes/#collecting-inside-running-jank-code).
+
 ## Which references need roots?
 
 WasmGC traces engine-managed references; BDWGC scans registered linear memory. Neither treats an i64 in a WasmGC struct as an edge into the Jank heap. The [two-module Node probe](../../../../jank-flappy-wasm/probes/) uses real Jank C API values:
