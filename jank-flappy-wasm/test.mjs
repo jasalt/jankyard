@@ -46,6 +46,8 @@ try {
     send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
   const press = async (k, code, vk) => { await key(k, code, vk, 'keyDown'); await sleep(150); await key(k, code, vk, 'keyUp'); };
 
+  const touchMode = process.env.TOUCH === '1';
+  if (touchMode) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 820, height: 480, deviceScaleFactor: 1, mobile: false });
   const t0 = Date.now();
@@ -56,9 +58,12 @@ try {
   await shot('web-menu');
 
   const [x, y] = await run(`(r => [r.x + r.width / 2, r.y + r.height / 2])(Module.canvas.getBoundingClientRect())`);
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  const touch = down => send('Input.dispatchTouchEvent', {
+    type: down ? 'touchStart' : 'touchEnd', touchPoints: down ? [{ x, y }] : [] });
+  if (!touchMode) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   for (const type of ['mousePressed', 'mouseReleased']) {
-    await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    if (touchMode) await touch(type === 'mousePressed');
+    else await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
     await sleep(150);
   }
   await until(`Module._jank_test_state(3) === ${PLAYING}`, 'raygui "New game" click starts play');
@@ -69,13 +74,18 @@ try {
     (function f(t) { frames_++; if (last_) dts_.push(t - last_); last_ = t; requestAnimationFrame(f); })(performance.now())`);
   const tPlay = await run('performance.now()');
   let down = false;
-  const space = async want => { if (want !== down) await key(' ', 'Space', 32, (down = want) ? 'keyDown' : 'keyUp'); };
+  const lift = async want => {
+    if (want === down) return;
+    down = want;
+    if (touchMode) await touch(want);
+    else await key(' ', 'Space', 32, want ? 'keyDown' : 'keyUp');
+  };
   for (let n = 0; n < 3000 && (await st(1)) < 300; n++) {
     assert.equal(await st(3), PLAYING, `crashed at score ${await st(1)}`);
-    await space((await st(0)) > (await st(2)) + 5);
+    await lift((await st(0)) > (await st(2)) + 5);
     await sleep(8);
   }
-  await space(false);
+  await lift(false);
   const score = await st(1);
   assert.ok(score >= 300, `score ${score}`);
   await shot('web-playing');
@@ -92,11 +102,12 @@ try {
 
   await until(`Module._jank_test_state(3) === ${OVER}`, 'bird falls to game over');
   await shot('web-game-over');
-  await press('Enter', 'Enter', 13);
+  if (touchMode) { await touch(true); await sleep(150); await touch(false); }
+  else await press('Enter', 'Enter', 13);
   await until(`Module._jank_test_state(3) === ${MENU}`, 'ENTER returns to the menu');
   await shot('web-restarted');
   assert.deepEqual(errors, []);
   const secs = (Date.now() - tStart) / 1000;
-  console.log(`passed in ${secs.toFixed(1)} s, allocated ${(await run('Number(Module._jank_gc_allocated())') / 2 ** 20).toFixed(1)} MiB: menu click, Space to score ${score}, P pause/resume, game over, ENTER; `
+  console.log(`passed in ${secs.toFixed(1)} s, allocated ${(await run('Number(Module._jank_gc_allocated())') / 2 ** 20).toFixed(1)} MiB: ${touchMode ? 'touch' : 'keyboard/mouse'} to score ${score}, P pause/resume, game over, return to menu; `
     + `${fps.toFixed(1)} fps, slowest frame ${slowest.toFixed(1)} ms; ${await stats()}; screenshots in target/`);
 } finally { ws?.close(); chrome.kill(); }

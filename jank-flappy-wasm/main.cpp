@@ -4,10 +4,23 @@
  * linked with -sASYNCIFY) it calls the example's own -main instead, which yields
  * to the browser inside WindowShouldClose. */
 #include <emscripten.h>
+#include <raylib.h>
 #include <gc/gc.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+// Adapt the example's two keyboard actions, not its game state. Enter is
+// polled only at game over: require a fresh touch, not one held at the crash.
+extern "C" bool __real_IsKeyDown(int);
+extern "C" bool __real_IsKeyPressed(int);
+EM_JS(bool, canvas_touch_down, (), { return Module.canvasTouchDown === true; });
+extern "C" bool __wrap_IsKeyDown(int key) {
+  return __real_IsKeyDown(key) || (key == KEY_SPACE && canvas_touch_down());
+}
+extern "C" bool __wrap_IsKeyPressed(int key) {
+  return __real_IsKeyPressed(key) || (key == KEY_ENTER && canvas_touch_down() && IsMouseButtonPressed(MOUSE_BUTTON_LEFT));
+}
 
 using jank_object_ref = void *;
 extern "C" int jank_init_static(int, char const **, char, int (*)(int, char const **));

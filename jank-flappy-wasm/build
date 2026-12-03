@@ -121,9 +121,9 @@ em++ "${jf[@]}" -I"$rl" "${rg[@]}" -c "$e/flappy_bird.cpp" -o "$t/app_flappy_bir
 em++ "${jf[@]}" -I"$rl" -c "$e/flappy_bird/web.cpp" -o "$t/app_web.o"
 # GC_THRESHOLD=0 collects after every frame (stress check of the between-frame root set).
 # MAIN=desktop runs the example's own -main, suspended each frame with Asyncify.
-main=() link=() out=index.html
+main=() link=(-Wl,--wrap=IsKeyDown -Wl,--wrap=IsKeyPressed) out=index.html
 if [[ ${MAIN:-} == desktop ]]; then
-  main=(-DDESKTOP_MAIN) link=(-sASYNCIFY -sASYNCIFY_STACK_SIZE=1MB -Wl,--wrap=WindowShouldClose) out=desktop-main.html
+  main=(-DDESKTOP_MAIN) link+=(-sASYNCIFY -sASYNCIFY_STACK_SIZE=1MB -Wl,--wrap=WindowShouldClose) out=desktop-main.html
 fi
 pack=(-sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0)
 if [[ $MEMORY == lowered ]]; then
@@ -136,7 +136,7 @@ if [[ ${SPLIT:-0} == 1 ]]; then
 elif [[ $MEMORY == native64 ]]; then
   out="$t/${out%.html}-native64.html"
 fi
-em++ "${jf[@]}" "${main[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -c main.cpp -o "$t/app_main.o"
+em++ "${jf[@]}" "${main[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -I"$rl" -c main.cpp -o "$t/app_main.o"
 
 em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" "${link[@]}" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
   -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB "${pack[@]}" \

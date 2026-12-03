@@ -2,7 +2,7 @@
 
 The source file of [`jank/example/gui/flappy-bird`](https://github.com/jank-lang/jank/blob/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank) is compiled **byte-for-byte unmodified**; the build copies it from `$JANK_SRC` and checks it with `cmp`. Its game functions run as written, using persistent maps and vectors, `update-in`, `reduce`/`reduced`, `volatile!`, destructuring, `def` at runtime and raygui. Only `-main`'s blocking loop is replaced, by a small browser driver ([`web.jank`](src/org/jank_lang/example/flappy_bird/web.jank)) that calls the same `start-game`, `step-frame` and `draw-frame!` once per animation frame. A [build option](#build-option-the-examples-own--main) runs the example's own `-main` instead, at the cost of a page twice the size.
 
-**[Live demo](https://janky-bird-wasm.pages.dev)** · [`index.html`](index.html) is self-contained (6.9 MB, 1.49 MB gzipped) and opens from `file://`. It uses WebGL and 32-bit Wasm memory addressing; Safari/iOS gameplay has not been verified. Click "New game"; Space flaps, P pauses, ENTER after a crash returns to the menu.
+**[Live demo](https://janky-bird-wasm.pages.dev)** · [`index.html`](index.html) is self-contained (6.9 MB, 1.49 MB gzipped) and opens from `file://`. It uses WebGL and 32-bit Wasm memory addressing; Safari/iOS gameplay has not been verified. Tap or click **New game**. Hold a finger on the game area (or hold Space) to lift; release to fall. After a crash, tap the game or press Enter to return to the menu. P pauses and resumes.
 
 This differs from [`../emscripten-flappybird`](../emscripten-flappybird/), which ports a *different* game (raylib-jlt) with static pointer-free state and no `clojure.core`. Here, the browser runs the same game code as the desktop, with a browser driver in place of `-main`.
 
@@ -115,6 +115,7 @@ export JANK_SRC=/path/to/jank-checkout GC_SRC=/path/to/patched-bdwgc
 export GC_LIB=/path/to/wasm64-build/libgc.a EM_CACHE=/path/to/writable/emcache
 ./build                         # first run fetches the pins and compiles ~170 objects
 node test.mjs /path/to/chromium
+TOUCH=1 node test.mjs /path/to/chromium   # tap New game, fly by touch, tap after a crash
 GC_THRESHOLD=0 ./build && node test.mjs /path/to/chromium   # stress: collect every frame
 MAIN=desktop ./build && PAGE=desktop-main.html node test.mjs /path/to/chromium  # the example's own -main
 ```
