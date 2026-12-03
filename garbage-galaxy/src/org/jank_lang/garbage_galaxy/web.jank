@@ -1,0 +1,99 @@
+(ns org.jank-lang.garbage-galaxy.web
+  "Browser driver: init!, one frame! per animation frame, run configuration
+   and the debug/checksum surface the host exports. Input is sampled once per
+   frame here; the simulation itself never touches raylib."
+  (:include "raylib.h")
+  (:require [org.jank-lang.garbage-galaxy.model :as m]
+            [org.jank-lang.garbage-galaxy.simulation :as sim]
+            [org.jank-lang.garbage-galaxy.render :as render]))
+
+(def global-state (m/initial-model 20261203))
+
+(defn- minimize-var-meta!
+  "Static jank realizes Var metadata with read-string, keeping a :jank/source
+   map on every nested form. That is most of the live heap each collection
+   marks; nothing in this build reads docs, arglists or positions, so keep
+   only the keys the runtime itself checks."
+  []
+  (doseq [n (all-ns)
+          v (vals (ns-interns n))
+          :let [m (meta v)]
+          :when m]
+    (reset-meta! v (select-keys m [:dynamic :private :macro]))))
+
+(defn init! []
+  (minimize-var-meta!)
+  (cpp/InitWindow m/screen-width m/screen-height "garbage galaxy")
+  (cpp/SetTargetFPS 60)
+  (cpp/SetExitKey 0))
+
+(defn- axis [neg pos] (- (if pos 1 0) (if neg 1 0)))
+
+(cpp/raw "extern \"C\" int gg_touch_count();
+extern \"C\" int gg_touch_x(int index);
+extern \"C\" int gg_touch_y(int index);")
+
+(defn- touch-input []
+  "Touch: a touch on the left half is a movement stick toward the touch
+   point; a touch on the right half aims and fires toward it. A tap in the
+   menu or game-over starts; pausing uses the pause icon in the top-right."
+  (when (pos? (cpp/gg_touch_count))
+    (let [p (:player global-state)
+          touches (mapv (fn [i] [(cpp/gg_touch_x i) (cpp/gg_touch_y i)])
+                        (range (cpp/gg_touch_count)))]
+      (reduce (fn [in [tx ty]]
+                (if (< tx 480)
+                  (assoc in :move [(max -1 (min 1 (quot (- tx (:x p)) 40)))
+                                   (max -1 (min 1 (quot (- ty (:y p)) 40)))])
+                  (assoc in :aim [(- tx (:x p)) (- ty (:y p))] :fire true)))
+              {:start (and (= :menu (:mode global-state)) true)
+               :pause (some (fn [[tx ty]] (and (> tx 900) (< ty 60))) touches)
+               :dash false}
+              touches))))
+
+(defn- sample-input []
+  (let [start (or (cpp/IsKeyPressed cpp/KEY_ENTER)
+                  (cpp/IsMouseButtonPressed cpp/MOUSE_BUTTON_LEFT))
+        mx (cpp/GetMouseX)
+        my (cpp/GetMouseY)
+        p (:player global-state)
+        touch (touch-input)]
+    (merge
+     {:move [(axis (or (cpp/IsKeyDown cpp/KEY_A) (cpp/IsKeyDown cpp/KEY_LEFT))
+                   (or (cpp/IsKeyDown cpp/KEY_D) (cpp/IsKeyDown cpp/KEY_RIGHT)))
+             (axis (or (cpp/IsKeyDown cpp/KEY_W) (cpp/IsKeyDown cpp/KEY_UP))
+                   (or (cpp/IsKeyDown cpp/KEY_S) (cpp/IsKeyDown cpp/KEY_DOWN)))]
+      :aim [(- mx (:x p)) (- my (:y p))]
+      :fire (or (cpp/IsMouseButtonDown cpp/MOUSE_BUTTON_LEFT)
+                (cpp/IsKeyDown cpp/KEY_SPACE))
+      :dash (cpp/IsKeyDown cpp/KEY_LEFT_SHIFT)
+      :pause (cpp/IsKeyPressed cpp/KEY_P)
+      :start start}
+     touch)))
+
+(defn frame! []
+  (let [input (sample-input)
+        state (sim/step-model global-state input)
+        _ (cpp/BeginDrawing)
+        _ (render/draw-frame! state)
+        _ (cpp/EndDrawing)]
+    (def global-state state)))
+
+(defn start-run! [seed]
+  (def global-state (assoc (m/initial-model seed) :mode :playing)))
+
+(defn state-checksum []
+  (m/checksum-model global-state))
+
+(defn debug-vec []
+  "Read-only numbers for the CDP test driver, in the order main.cpp documents."
+  [(case (:mode global-state) :menu 0 :playing 1 :paused 2 :over 3)
+   (:score global-state)
+   (int (:x (:player global-state)))
+   (int (:y (:player global-state)))
+   (count (:enemies global-state))
+   (count (:projectiles global-state))
+   (:deaths global-state)
+   (:seed global-state)
+     (:frames global-state)
+     (cpp/gg_touch_count)])

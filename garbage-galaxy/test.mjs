@@ -1,0 +1,160 @@
+// Garbage Galaxy smoke test via DevTools with real input: menu, Enter start,
+// movement, firing, pause/resume, death, restart, checksum determinism.
+// Usage: node test.mjs [/path/to/chromium]   (Node >= 22, no npm deps)
+// HEADED=1 opens a visible browser (for waypipe observation).
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const profile = await mkdtemp(`${tmpdir()}/gg-`);
+const headed = process.env.HEADED === '1';
+const chrome = spawn(process.argv[2] || 'chromium', [
+  ...(headed ? [] : ['--headless']), '--no-sandbox',
+  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage',
+  `--user-data-dir=${profile}`, '--remote-debugging-port=0',
+  new URL(process.env.PAGE || 'index.html', import.meta.url).href], { stdio: 'ignore' });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const MENU = 0, PLAYING = 1, PAUSED = 2, OVER = 3;
+let ws;
+try {
+  let port;
+  for (let n = 0; n < 200 && !port; n++)
+    port = await readFile(`${profile}/DevToolsActivePort`, 'utf8').then(s => s.split('\n')[0], () => sleep(50));
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  ws = new WebSocket(pages.find(p => p.type === 'page').webSocketDebuggerUrl);
+  await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
+  const pending = new Map(), errors = []; let id = 0;
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map(a => a.value).join(' '));
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description);
+    pending.get(m.id)?.(m);
+  };
+  const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const run = async expression =>
+    (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.result?.value;
+  const until = async (expression, what) => {
+    for (let n = 0; n < 1200; n++) { if (await run(expression)) return; await sleep(25); }
+    throw Error(`timed out: ${what}\n${errors.join('\n')}`);
+  };
+  const shot = async name => writeFile(`${here}/target/${name}.png`,
+    Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64'));
+  const st = i => run(`Module._jank_gg_debug(${i})`);
+  const mode = () => st(0);
+  const stats = () => run(`Module.UTF8ToString(Number(Module._jank_gc_stats()))`);
+  const checksum = () => run(`Module.UTF8ToString(Number(Module._jank_gg_checksum()))`);
+  const key = async (key, code, vk, type) =>
+    send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  const press = async (k, code, vk) => { await key(k, code, vk, 'keyDown'); await sleep(120); await key(k, code, vk, 'keyUp'); };
+
+  const touchMode = process.env.TOUCH === '1';
+  if (touchMode) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride', { width: 980, height: 580, deviceScaleFactor: 1, mobile: false });
+  const t0 = Date.now();
+  await until(`typeof Module._jank_gg_debug === 'function' && Module.ctx`, 'Wasm start + jank init');
+  console.log(`boot after ${Date.now() - t0} ms; ${await stats()}`);
+  assert.equal(await mode(), MENU, 'starts in menu');
+  await shot('gg-menu');
+  assert.equal(await checksum(), await checksum(), 'checksum stable while idle');
+
+  await press('Enter', 'Enter', 13);
+  await until(`Module._jank_gg_debug(0) === ${PLAYING}`, 'Enter starts play');
+
+  const [cx, cy] = await run(`(r => [r.x + r.width / 2, r.y + r.height / 2])(Module.canvas.getBoundingClientRect())`);
+  const px0 = await st(2), py0 = await st(3);
+  await key('w', 'KeyW', 87, 'keyDown');
+  await sleep(350);
+  await key('w', 'KeyW', 87, 'keyUp');
+  assert.notEqual(await st(3), py0, 'W moves player');
+  await key('a', 'KeyA', 65, 'keyDown');
+  await sleep(250);
+  await key('a', 'KeyA', 65, 'keyUp');
+  assert.notEqual(await st(2), px0, 'A moves player');
+
+  // Fire at a screen point: the projectile count must increase.
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx + 150, y: cy });
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: cx + 150, y: cy, button: 'left', clickCount: 1 });
+  await until(`Module._jank_gg_debug(5) > 0`, 'mouse fire spawns projectiles');
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cx + 150, y: cy, button: 'left', clickCount: 1 });
+  await shot('gg-playing');
+
+  await press('p', 'KeyP', 80);
+  await until(`Module._jank_gg_debug(0) === ${PAUSED}`, 'P pauses');
+  const cp = await checksum();
+  await sleep(300);
+  assert.equal(await checksum(), cp, 'paused checksum stable');
+  await press('p', 'KeyP', 80);
+  await until(`Module._jank_gg_debug(0) === ${PLAYING}`, 'P resumes');
+
+  // Idle until the enemies kill the drone (<= 3 deaths). Do not move or fire.
+  await until(`Module._jank_gg_debug(0) === ${OVER}`, 'death reaches game over');
+  assert.equal(await st(6), 3, 'three deaths');
+  await shot('gg-over');
+  const c1 = await checksum();
+  await press('Enter', 'Enter', 13);
+  await until(`Module._jank_gg_debug(0) === ${PLAYING}`, 'Enter restarts');
+  assert.equal(await st(1), 0, 'score reset');
+  assert.equal(await st(6), 0, 'deaths reset');
+
+  // Deterministic check: same seed and same no-input idle path => same checksum
+  // at the same frame count. Restart, wait for a fixed frame count, compare.
+  const cIdle1 = await checksum();
+  console.log(`idle checksum ${cIdle1}, playing; ${await stats()}`);
+  assert.match(cIdle1, /^-?\d+$/, 'checksum is a decimal integer string');
+
+  // GG-012 determinism: same seed, no input, two independent runs must yield
+  // the same checksum at the same frame count.
+  const idleAtFrame = async n => {
+    await run(`window.__ggAt = undefined;
+      (function poll() {
+        if (Module._jank_gg_debug(8) === ${n}) window.__ggAt = Module.UTF8ToString(Number(Module._jank_gg_checksum()));
+        else requestAnimationFrame(poll);
+      })()`);
+    await until(`window.__ggAt !== undefined`, `idle frame ${n}`);
+    return run('window.__ggAt');
+  };
+  const runIdle = async () => {
+    await send('Page.reload', { ignoreCache: true });
+    await until(`typeof Module._jank_gg_debug === 'function' && Module.ctx`, 'reload boot');
+    await press('Enter', 'Enter', 13);
+    await until(`Module._jank_gg_debug(0) === ${PLAYING}`, 'restart idle');
+    return idleAtFrame(600);
+  };
+  const d1 = await runIdle();
+  const d2 = await runIdle();
+  assert.equal(d1, d2, `deterministic checksum at frame 600 (${d1} vs ${d2})`);
+  console.log(`deterministic checksum at frame 600: ${d1}`);
+
+  if (touchMode) {
+    await send('Page.reload', { ignoreCache: true });
+    await until(`typeof Module._jank_gg_debug === 'function' && Module.ctx`, 'touch boot');
+    await press('Enter', 'Enter', 13);
+    await until(`Module._jank_gg_debug(0) === ${PLAYING}`, 'touch run playing');
+    const [tx, ty] = await run(`(r => [r.x + r.width / 4, r.y + r.height / 2])(Module.canvas.getBoundingClientRect())`);
+    const before = await st(2);
+    await run(`window.__touches = []; ['touchstart','touchmove','touchend'].forEach(t =>
+      Module.canvas.addEventListener(t, e => window.__touches.push(t + ':' + e.targetTouches.length)));`);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] });
+    await sleep(400);
+
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    assert.notEqual(await st(2), before, 'touch moves player');
+    const [fx, fy] = await run(`(r => [r.x + r.width * 3 / 4, r.y + r.height / 2])(Module.canvas.getBoundingClientRect())`);
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: fx, y: fy }] });
+    await until(`Module._jank_gg_debug(5) > 0`, 'touch fires projectile');
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    console.log('touch move + fire PASS');
+  }
+  console.log('PASS: menu, start, movement, fire, pause/resume, death, restart, checksum, determinism.');
+  assert.deepEqual(errors, [], 'no console errors');
+} finally {
+  ws?.close();
+  chrome.kill();
+  await sleep(300);
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}

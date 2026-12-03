@@ -1,0 +1,39 @@
+(ns org.jank-lang.garbage-galaxy.model
+  "Persistent game state constructors, seeded PRNG and the stable state
+   checksum. No raylib, no wall-clock time: the model is deterministic from
+   the run seed and the input stream.")
+
+(def screen-width 960)
+(def screen-height 540)
+
+(defn initial-model [seed]
+  {:mode :menu
+   :seed seed
+   :rng seed
+   :player {:x 480 :y 270 :cool 0 :inv 0 :dash 0}
+   :enemies []
+   :projectiles []
+   :score 0
+   :kills 0
+   :deaths 0
+   :frames 0})
+
+(defn next-rng [r]
+  "32-bit LCG (Numerical Recipes): every intermediate fits in a jank fixnum,
+   so the whole simulation stays inside ordinary integer arithmetic."
+  (bit-and (+ (* r 1664525) 1013904223) 4294967295))
+
+(defn rand-int [r n]
+  (mod (bit-shift-right r 8) n))
+
+(defn checksum-model [m]
+  "32-bit FNV-1a fold over the fields that matter to the simulation. All
+   intermediates stay in fixnum range, so the result is a plain integer."
+  (let [h (fn [acc k v]
+            (bit-and (bit-xor (* acc 16777619)
+                              (+ (* k 1000003) (* v 31)))
+                     4294967295))]
+    (reduce (fn [acc [k v]] (h acc k v))
+            (h (h (h (h 0 1 (:frames m)) 2 (:kills m)) 3 (:deaths m)) 4 (:score m))
+            [[5 (:rng m)] [6 (:x (:player m))] [7 (:y (:player m))]
+             [8 (count (:enemies m))] [9 (count (:projectiles m))]])))

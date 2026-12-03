@@ -1,0 +1,103 @@
+(ns org.jank-lang.garbage-galaxy.simulation
+  "Deterministic fixed-step simulation: (step-model model input) => new model.
+   Positions are integers; one step is one 60 Hz frame. No raylib or clock."
+  (:require [org.jank-lang.garbage-galaxy.model :as m]))
+
+(def player-speed 5)
+(def dash-speed 22)
+(def projectile-speed 11)
+(def projectile-life 45)
+
+(defn- clamp [x lo hi] (max lo (min hi x)))
+
+(defn- spawn-enemy [r]
+  (let [r1 (m/next-rng r)
+        r2 (m/next-rng r1)
+        edge (m/rand-int r1 4)
+        pos (m/rand-int r2 500)]
+    [(case edge
+       0 {:x (+ 20 pos) :y 12}
+       1 {:x (+ 20 pos) :y 528}
+       2 {:x 12 :y (+ 20 pos)}
+       3 {:x 948 :y (+ 20 pos)})
+     (m/next-rng r2)]))
+
+(defn- step-player [p input]
+  (let [dash (if (:dash input) dash-speed 0)
+        speed (+ player-speed dash)]
+    (-> p
+        (assoc :x (clamp (+ (:x p) (* speed (first (:move input)))) 14 946))
+        (assoc :y (clamp (+ (:y p) (* speed (second (:move input)))) 14 526))
+        (assoc :cool (max 0 (- (:cool p) 1)))
+        (assoc :inv (max 0 (- (:inv p) 1)))
+        (assoc :dash (if (:dash input) 6 (max 0 (- (:dash p) 1)))))))
+
+(defn- shoot [p input]
+  (if (and (:fire input) (zero? (:cool p)))
+    (let [[ax ay] (:aim input)
+          len (max 1 (+ (abs ax) (abs ay)))]
+      [(-> p (assoc :cool 5))
+       [{:x (:x p) :y (:y p)
+         :vx (quot (* projectile-speed ax) len)
+         :vy (quot (* projectile-speed ay) len)
+         :life projectile-life}]])
+    [p []]))
+
+(defn- step-enemy [e px py]
+  (let [dx (- px (:x e))
+        dy (- py (:y e))
+        len (max 1 (+ (abs dx) (abs dy)))]
+    (-> e
+        (update :x + (quot (* 2 dx) len))
+        (update :y + (quot (* 2 dy) len))
+        (update :hp dec))))
+
+(defn- hit? [a b r]
+  (<= (+ (abs (- (:x a) (:x b))) (abs (- (:y a) (:y b)))) r))
+
+(defn- collide [enemies projectiles]
+  "Remove enemies hit by any projectile and projectiles that hit any enemy.
+   Returns [surviving-enemies surviving-projectiles killed]."
+  (let [dead (into #{}
+                   (for [e enemies p projectiles :when (hit? e p 20)] (:id e)))
+        hit-pr (into #{}
+                     (for [e enemies p projectiles :when (hit? e p 20)] (:id p)))
+        killed (count dead)]
+    [(filterv #(not (contains? dead (:id %))) enemies)
+     (filterv #(not (contains? hit-pr (:id %))) projectiles)
+     killed]))
+
+(defn step-model [model input]
+  (case (:mode model)
+    :menu (if (:start input) (assoc model :mode :playing) model)
+    :over (if (:start input) (assoc (m/initial-model (:seed model)) :mode :playing) model)
+    :paused (if (:pause input) (assoc model :mode :playing) model)
+    :playing
+    (let [p (:player model)
+          [enemies r] (if (zero? (mod (:frames model) 60))
+                        (let [[e r2] (spawn-enemy (:rng model))]
+                          [(conj (:enemies model) (assoc e :hp 40 :id (:frames model)))
+                           r2])
+                        [(:enemies model) (:rng model)])
+          p (step-player p input)
+          [p shots] (shoot p input)
+          projectiles (->> (concat (:projectiles model) shots)
+                           (map (fn [pr] (-> pr
+                                             (update :x + (:vx pr))
+                                             (update :y + (:vy pr))
+                                             (update :life dec))))
+                           (filterv #(and (pos? (:life %))
+                                          (<= 0 (:x %) 960) (<= 0 (:y %) 540))))
+          enemies (mapv #(step-enemy % (:x p) (:y p)) enemies)
+          [enemies projectiles killed] (collide enemies projectiles)
+          hurt (and (zero? (:inv p)) (some #(hit? % p 22) enemies))
+          deaths (+ (:deaths model) (if hurt 1 0))
+          over? (>= deaths 3)]
+      (-> model
+          (assoc :player (assoc p :inv (if hurt 90 (:inv p))))
+          (assoc :enemies enemies :projectiles projectiles :rng r)
+          (assoc :score (+ (:score model) (* 10 killed)))
+          (assoc :kills (+ (:kills model) killed) :deaths deaths)
+          (assoc :mode (if over? :over (if (:pause input) :paused :playing)))
+          (update :frames + 1)))
+    model))

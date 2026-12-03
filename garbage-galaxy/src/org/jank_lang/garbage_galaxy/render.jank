@@ -1,0 +1,103 @@
+(ns org.jank-lang.garbage-galaxy.render
+  "All raylib drawing for the arena and HUD. No simulation logic. Colors are
+   plain boxed 32-bit argb integers; gg_draw_* C++ helpers convert to Color
+   and take plain scalar arguments, so no non-trait-convertible native value
+   (Color, Vector2, Rectangle) ever crosses a jank function boundary."
+  (:include "raylib.h")
+  (:require [org.jank-lang.garbage-galaxy.model :as m]))
+
+(cpp/raw "          Color gg_color(unsigned argb)
+          { return Color{ (unsigned char)(argb >> 24),
+                          (unsigned char)(argb >> 16),
+                          (unsigned char)(argb >> 8),
+                          (unsigned char)argb }; }
+void gg_gradient(int w, int h, unsigned top, unsigned bottom)
+          { DrawRectangleGradientV(0, 0, w, h, gg_color(top), gg_color(bottom)); }
+          void gg_line(int x1, int y1, int x2, int y2, unsigned argb)
+          { DrawLine(x1, y1, x2, y2, gg_color(argb)); }
+          void gg_circle(int x, int y, int r, unsigned argb)
+          { DrawCircle(x, y, r, gg_color(argb)); }
+          void gg_circle_lines(int x, int y, int r, unsigned argb)
+          { DrawCircleLines(x, y, r, gg_color(argb)); }
+          void gg_rect(int x, int y, int w, int h, unsigned argb)
+          { DrawRectangle(x, y, w, h, gg_color(argb)); }
+          void gg_rect_lines(int x, int y, int w, int h, unsigned argb)
+          { DrawRectangleLines(x, y, w, h, gg_color(argb)); }
+          void gg_text(char const *text, int x, int y, int size, unsigned argb)
+          { DrawText(text, x, y, size, gg_color(argb)); }
+          void gg_textf(int score, int x, int y, int size, unsigned argb)
+          { DrawText(TextFormat(\"SCORE %06i\", score), x, y, size, gg_color(argb)); }
+          void gg_triangle(int ax, int ay, int bx, int by, int cx, int cy, unsigned argb)
+          { DrawTriangle(Vector2{(float)ax, (float)ay},
+                         Vector2{(float)bx, (float)by},
+                         Vector2{(float)cx, (float)cy}, gg_color(argb)); }
+")
+
+(def cyan 0x00f0f0ff)
+(def magenta 0xff2bd6ff)
+(def amber 0xffd94fff)
+(def dim 0x241542ff)
+(def grid 0x1b0f2eff)
+
+(defn draw-grid! []
+  (doseq [x (range 0 m/screen-width 48)]
+    (cpp/gg_line x 0 x m/screen-height grid))
+  (doseq [y (range 0 m/screen-height 48)]
+    (cpp/gg_line 0 y m/screen-width y grid)))
+
+(defn draw-player! [p]
+  (let [x (:x p) y (:y p)]
+    (when (pos? (:dash p))
+      (cpp/gg_circle_lines x y 26 cyan))
+    (cpp/gg_triangle x (- y 16) (- x 12) (+ y 12) (+ x 12) (+ y 12)
+                     (if (and (pos? (:inv p)) (zero? (mod (:inv p) 6))) magenta cyan))
+    (cpp/gg_circle x y 4 amber)))
+
+(defn draw-enemy! [e]
+  (let [x (:x e) y (:y e)]
+    (cpp/gg_rect (- x 11) (- y 11) 22 22 magenta)
+    (cpp/gg_rect_lines (- x 6) (- y 6) 12 12 0x0b0716ff)
+    (cpp/gg_circle x y 3 amber)))
+
+(defn draw-projectile! [pr]
+  (cpp/gg_line (:x pr) (:y pr)
+               (- (:x pr) (* 2 (:vx pr))) (- (:y pr) (* 2 (:vy pr)))
+               cyan)
+  (cpp/gg_circle (:x pr) (:y pr) 3 cyan))
+
+(defn draw-hud! [s]
+  (cpp/gg_text "GARBAGE GALAXY" 20 14 20 cyan)
+  (cpp/gg_textf (:score s) 20 44 20 amber)
+  (cpp/gg_text (str "SEED " (:seed s) "  KILLS " (:kills s)
+                    "  ENTITIES " (count (:enemies s)))
+               20 70 14 0x9cf0f0ff)
+  (doseq [i (range 3)]
+    (cpp/gg_rect (- 940 (* i 26)) 20 18 18
+                 (if (< i (- 3 (:deaths s))) magenta dim)))
+  (cpp/gg_text "GATEKEEPER · full GC between frames" 20 508 14 dim))
+
+(defn center-text! [text y size argb]
+  (cpp/gg_text text
+               (int (- (/ m/screen-width 2) (/ (cpp/MeasureText text size) 2)))
+               y size argb))
+
+(defn draw-frame! [s]
+  (cpp/gg_gradient m/screen-width m/screen-height 0x0b0716ff 0x1b0b33ff)
+  (draw-grid!)
+  (case (:mode s)
+    :menu (do
+            (center-text! "GARBAGE GALAXY" 180 60 cyan)
+            (center-text! "RECLAIMER DRONE ONLINE" 260 20 magenta)
+            (center-text! "WASD move · mouse aim/fire · SHIFT dash · P pause" 310 20 amber)
+            (center-text! "PRESS ENTER OR CLICK TO START" 350 20 cyan))
+    :over (do
+            (center-text! "DRONE LOST" 200 50 magenta)
+            (center-text! (str "FINAL SCORE " (:score s)) 270 24 amber)
+            (center-text! "PRESS ENTER TO RESTART" 320 20 cyan))
+    (do
+      (doseq [e (:enemies s)] (draw-enemy! e))
+      (doseq [pr (:projectiles s)] (draw-projectile! pr))
+      (draw-player! (:player s))
+      (when (= :paused (:mode s))
+        (center-text! "PAUSED · P TO RESUME" 240 40 cyan))))
+  (draw-hud! s))
