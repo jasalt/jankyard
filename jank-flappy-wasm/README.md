@@ -1,10 +1,10 @@
 # Jank's own flappy-bird example on wasm64, with the full runtime
 
-[`jank/example/gui/flappy-bird`](https://github.com/jank-lang/jank/blob/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank) runs in the browser **byte-for-byte unmodified**. It uses persistent maps and vectors, `update-in`, `reduce`/`reduced`, `volatile!`, destructuring, `def` at runtime and raygui. The build copies the file from `$JANK_SRC` and `cmp`s it at the end.
+The source file of [`jank/example/gui/flappy-bird`](https://github.com/jank-lang/jank/blob/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank) is compiled **byte-for-byte unmodified**; the build copies it from `$JANK_SRC` and checks it with `cmp`. Its game functions run as written, using persistent maps and vectors, `update-in`, `reduce`/`reduced`, `volatile!`, destructuring, `def` at runtime and raygui. Only `-main`'s blocking loop is replaced, by a small browser driver ([`web.jank`](src/org/jank_lang/example/flappy_bird/web.jank)) that calls the same `start-game`, `step-frame` and `draw-frame!` once per animation frame.
 
 **[Live demo](https://janky-bird-wasm.pages.dev)** · [`index.html`](index.html) is self-contained (6.6 MB, 1.47 MB gzipped) and opens from `file://` in a browser with WebAssembly memory64 and WebGL. **Safari does not support [WebAssembly Memory64](https://caniuse.com/wf-wasm-memory64)** (nor do other iOS browsers, which use WebKit); use Chrome or Firefox. The page shows this note, with [`safari-fail.webp`](safari-fail.webp), when it detects Safari; deploy that image next to `index.html`. Click "New game"; Space flaps, P pauses, ENTER after a crash returns to the menu.
 
-This differs from [`../emscripten-flappybird`](../emscripten-flappybird/), which ports a *different* game (raylib-jlt) with static pointer-free state and no `clojure.core`. Here, the code running in the browser is the same code that runs on the desktop.
+This differs from [`../emscripten-flappybird`](../emscripten-flappybird/), which ports a *different* game (raylib-jlt) with static pointer-free state and no `clojure.core`. Here, the browser runs the same game code as the desktop, with a browser driver in place of `-main`.
 
 [`../vector-feedback/web`](../vector-feedback/web/) takes the same small-subset approach as `emscripten-flappybird`. The [repository README](../README.md#wasm-demos) compares the two approaches.
 
