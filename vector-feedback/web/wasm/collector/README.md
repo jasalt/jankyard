@@ -67,6 +67,8 @@ This gives correct roots only at points where every live jank frame is suspended
 
 **Binaryen `--spill-pointers`** does the same without Asyncify once patched for wasm64 and lowered memory ([28-line patch](../../../../jank-flappy-wasm/probes/binaryen-spill-pointers-wasm64.patch)). Plain BDWGC then collected correctly inside `clojure.core` (9/9; without the pass 3/3 crash), at 3–10% runtime cost and 1.22 vs 0.92 MB gzipped wasm. The flappy-bird game passed 7/7 with collection inside `frame!` (`MAIN=spill`); without the pass it failed 4/4 at init. Limits: it over-retains (stale spill slots failed the integration release checks), it doesn't cover thrown values, and pauses are still full marks (up to 280 ms in the stress probe, 16.5 ms in the game). See the [probe](../../../../jank-flappy-wasm/probes/#binaryen---spill-pointers).
 
+For a concrete workload that cannot wait for a frame boundary, and the choice between spilling, incremental marking and splitting the work into batches, see [**When one frame allocates too much to wait for a frame boundary**](long-frame-allocation.md).
+
 **Incremental marking** on top of the spill build: default-VDB incremental (`GC_enable_incremental()`, every page dirty so no barriers needed) cuts the worst stopped pause on the game from ~10–15 ms to ~2.5 ms and is 20–30% faster overall on the stress probe. True explicit-dirty-bit incremental (`GC_set_manual_vdb_allowed(1)`) **corrupts jank during core load** — the runtime mutates pointers behind the marker with no write barriers — so that mode is blocked until barriers exist. See the [probe](../../../../jank-flappy-wasm/probes/#incremental-marking-what-works-what-doesnt).
 
 ## Which references need roots?

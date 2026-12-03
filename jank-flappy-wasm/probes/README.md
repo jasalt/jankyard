@@ -89,6 +89,8 @@ Limits that remain:
 
 ### Incremental marking: what works, what doesn't
 
+For the workload that needs collection before a frame returns, see [When one frame allocates too much to wait for a frame boundary](../../vector-feedback/web/wasm/collector/long-frame-allocation.md).
+
 Two distinct incremental configurations of the same stock libgc (`GC_set_manual_vdb_allowed` is a runtime switch, no rebuild needed):
 
 | Config | Stress probe (n=500k, Node 24, lowered, spill build) | Game (Chromium 153) |

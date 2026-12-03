@@ -52,7 +52,7 @@ What a collection costs is marking the live heap; sweeping is under 1 ms. Most o
 
 The middle row is the value-preserving fix proposed upstream, done from Jank code. On wasm it backfires: the rebuilt maps outlive the old ones in the 16 MiB between collections, and the result is more scattered. In a desktop AOT binary the same code shrinks reachable objects from 11.1 to 4.4 MiB, so it belongs in the runtime, not in an embedding.
 
-The between-frame policy is a real limitation. A long computation in a single frame can only grow the heap, and an embedding has to know its safe points. It is not the general solution desktop jank has.
+The between-frame policy is a real limitation. A long computation in a single frame can only grow the heap, and an embedding has to know its safe points. It is not the general solution desktop jank has. See [what happens when one frame allocates too much](../vector-feedback/web/wasm/collector/long-frame-allocation.md), including measured heap and pause trade-offs and the simpler option of splitting work into batches.
 
 ## Browser target without the Memory64 feature
 
