@@ -13,37 +13,6 @@
 
 ## Now — playable default vertical slice
 
-- [ ] **GG-010 — Bootstrap the full-runtime AOT project.**  
-  Add the build, host entrypoint, shell and dependency pins by adapting the
-  flappy-bird recipe. Produce a self-contained `index.html` using lowered memory
-  and the ordinary between-frame collector. Acceptance: clean and incremental
-  builds succeed without `EM_BINARYEN_ROOT`; no upstream Jank checkout changes.
-
-- [ ] **GG-011 — Render the empty arena.**  
-  Initialize raylib, draw the memory-grid background, player drone and basic
-  HUD, and return cleanly to the browser each frame. Acceptance: menu and arena
-  open from `file://` with no unexpected console errors.
-
-- [ ] **GG-012 — Implement the deterministic model.**  
-  Add seeded PRNG, persistent player/enemy/projectile maps, fixed-step movement
-  and a stable state checksum. Acceptance: identical seed + input stream yields
-  identical checksums across repeated runs.
-
-- [ ] **GG-013 — Add core gameplay.**  
-  Implement shooting, collisions, enemy removal, score, death and reset using
-  persistent Jank state. Acceptance: CDP keyboard/mouse test can start, move,
-  fire, score, die and restart.
-
-- [ ] **GG-014 — Add touch input.**  
-  Implement movement, aiming/fire, dash and pause without keyboard-dependent
-  behavior. Acceptance: automated touch path completes the core gameplay flow.
-
-- [ ] **GG-015 — Establish the default GC baseline.**  
-  Register roots, trim Var metadata and record a deterministic 30-second run.
-  Report allocated bytes, heap, collections, frame-time distribution and slowest
-  frame. Acceptance: at least three runs, with configuration and run counts in
-  the commit message.
-
 - [ ] **GG-016 — Publish the first playable static page.**  
   Add deployment instructions and a live/source link only after deployment.
   Acceptance: self-contained default page works from `file://` and the deployed
@@ -150,6 +119,42 @@
   spilling. Preserve the default build unless the result is a clear improvement.
 
 ## Done
+
+- [x] **GG-010 — Bootstrap the full-runtime AOT project.**  
+  `build` adapts the flappy-bird recipe (same pins and `jank-wasm.patch`),
+  `main.cpp` is the frame-boundary host, `shell.html` is self-contained.
+  Clean build compiled 170 objects; incremental relink is seconds. No
+  `EM_BINARYEN_ROOT`, no upstream jank changes. Headed `agent-browser` run on
+  Chromium 158 via waypipe renders the arena from `file://`.
+
+- [x] **GG-011 — Render the arena.**  
+  raylib gradient + memory grid, player triangle, enemy squares, projectiles,
+  HUD (score, seed, kills, entities, lives). No console errors in the CDP test.
+
+- [x] **GG-012 — Deterministic model.**  
+  32-bit LCG, persistent player/enemy/projectile maps, fixed-step movement and
+  a 32-bit FNV checksum. `test.mjs` reloads twice and asserts the same checksum
+  at frame 600 (3791396932 on seed 20261203, idle input).
+
+- [x] **GG-013 — Core gameplay.**  
+  Shooting, collisions, enemy removal, score, three deaths -> game over, Enter
+  reset. CDP test: menu, Enter start, WASD movement, mouse fire, P pause/resume,
+  death, restart, all with no console errors.
+
+- [x] **GG-014 — Touch input.**  
+  Touch state is tracked in `shell.html` (raylib's emscripten touch callbacks
+  did not fire for synthetic CDP touches) and read through `gg_touch_*` EM_JS.
+  Left half moves toward the touch, right half aims/fires, top-right pauses.
+  `TOUCH=1 node test.mjs` passes move + fire with real CDP touch events.
+
+- [x] **GG-015 — Default GC baseline.**  
+  Roots registered in `main.cpp`, Var metadata trimmed in `web.jank`.
+  `bench.mjs`: deterministic autopilot, 30 s, 3 runs, Chromium 158 headless
+  SwiftShader, lowered memory, GC threshold 16 MiB. ~1800 frames/run,
+  ~156 MB allocated, 5 collections of 3.1-3.6 ms avg (max 4.9-6.2 ms),
+  p50/p95 16.7 ms, slowest frame 33.4 ms, 3-4 frames > 16.9 ms per run.
+  Raw samples in `target/bench-*.json` (regenerate with `node bench.mjs ... 3`).
+
 
 - [x] **GG-001 — Choose the game concept and name.**  
   Garbage Galaxy: neon arcade survival plus a real GC observatory.

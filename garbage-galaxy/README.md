@@ -5,7 +5,9 @@ observatory for Jank on WebAssembly. Pilot a reclaimer drone, destroy
 data-creatures, survive allocation storms and watch real collections reshape a
 living memory city.
 
-> Status: **design only**. There is no executable or live demo yet.
+> Status: **playable vertical slice**. `./build` produces a self-contained
+> `index.html` (lowered memory, ordinary between-frame collector) that runs
+> from `file://`. No live deployment yet.
 
 All gameplay and simulation will be AOT-compiled Jank using persistent maps,
 vectors and runtime Vars. Rendering, browser input and telemetry sit at the
@@ -52,7 +54,32 @@ The collector foundation and measured trade-offs are documented in the
 the [collector notes](../vector-feedback/web/wasm/collector/README.md), and the
 [long-frame allocation note](../vector-feedback/web/wasm/collector/long-frame-allocation.md).
 
+## Build and test
+
+Requires host jank with matching sources and installed headers, Emscripten,
+the patched wasm64 BDWGC (`libgc.a`), curl, git, unzip and Node ≥ 22. The
+toolchain paths are the same as `../jank-flappy-wasm`:
+
+```sh
+cp build.env.example build.env   # adjust paths
+. ./build.env
+./build                          # first run fetches the pins and compiles ~170 objects
+node test.mjs /path/to/chromium  # keyboard/mouse gameplay + determinism
+TOUCH=1 node test.mjs /path/to/chromium
+node bench.mjs /path/to/chromium 3
+```
+
+No `EM_BINARYEN_ROOT` and no upstream jank checkout changes are needed. The
+generated page and objects live under `target/` (ignored), except the final
+self-contained `index.html` at the project root (also ignored).
+
+## Controls
+
+WASD/arrows move, mouse aims and fires (hold), Shift dashes, P pauses, Enter
+starts/restarts. Touch: a touch on the left half moves toward it, a touch on
+the right half aims and fires toward it, a tap in the top-right corner pauses.
+
 ## Next task
 
-Start with **GG-010** in [`TASKS.md`](TASKS.md): bootstrap the full-runtime AOT
-build and render an empty arena using the current default collector.
+**GG-020** in [`TASKS.md`](TASKS.md): native frame telemetry and the heap
+skyline, then the collector comparison builds.
