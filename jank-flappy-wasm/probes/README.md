@@ -15,7 +15,7 @@ Expected finalizer counts: `2/2`, `1/2`, `1/2` before release; `3/3` after relea
 
 ## Compatibility checks
 
-After `MEMORY=lowered ./build`, from the same directory:
+After `SPLIT=1 ./build`, from the same directory:
 
 ```sh
 mkdir -p target/probes

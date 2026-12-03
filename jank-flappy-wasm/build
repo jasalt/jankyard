@@ -4,7 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${JANK:=jank}" "${JANK_SRC:?jank checkout}" "${INC:?jank include dir}" "${GC_SRC:?patched BDWGC}" "${GC_LIB:?wasm64 libgc.a}"
-case ${MEMORY:-native64} in
+MEMORY=${MEMORY:-lowered}
+case $MEMORY in
   native64|lowered) ;;
   *) echo 'MEMORY must be native64 or lowered' >&2; exit 2 ;;
 esac
@@ -125,11 +126,15 @@ if [[ ${MAIN:-} == desktop ]]; then
   main=(-DDESKTOP_MAIN) link=(-sASYNCIFY -sASYNCIFY_STACK_SIZE=1MB -Wl,--wrap=WindowShouldClose) out=desktop-main.html
 fi
 pack=(-sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0)
-if [[ ${MEMORY:-} == lowered ]]; then
+if [[ $MEMORY == lowered ]]; then
   # Keep the C++ ABI (including 8-byte orefs); lower memory accesses at link time.
   link+=(-sMEMORY64=2)
-  out="$t/${out%.html}-lowered.html"
+fi
+if [[ ${SPLIT:-0} == 1 ]]; then
+  out="$t/${out%.html}-$MEMORY.html"
   pack=() # inspectable .wasm; serve HTML/JS/wasm together
+elif [[ $MEMORY == native64 ]]; then
+  out="$t/${out%.html}-native64.html"
 fi
 em++ "${jf[@]}" "${main[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -c main.cpp -o "$t/app_main.o"
 
