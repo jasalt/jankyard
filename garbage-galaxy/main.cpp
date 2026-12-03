@@ -6,6 +6,7 @@
  * (roots, Var slots, constants) is reachable. No patched Binaryen pass is
  * involved; the default page builds without EM_BINARYEN_ROOT. */
 #include <emscripten.h>
+#include <emscripten/heap.h>
 #include <raylib.h>
 #include <gc/gc.h>
 #include <cstdio>
@@ -46,12 +47,17 @@ namespace
    * collector stays disabled while jank code runs. Between frames no jank
    * frame is live: everything reachable hangs off static data (__rt_ctx, Var
    * slots, constants), which is registered as a root. */
+  bool force_next_gc{};
+  double last_event_ms{};
+  int last_event_kind{}; /* 0 none, 1 full collection, 2 stopped phase, 3 slice */
+
   void collect_if_needed()
   {
-    if(GC_get_bytes_since_gc() < GC_THRESHOLD)
+    if(!force_next_gc && GC_get_bytes_since_gc() < GC_THRESHOLD)
     {
       return;
     }
+    force_next_gc = false;
     auto const t0{ emscripten_get_now() };
     GC_enable();
     GC_gcollect();
@@ -60,6 +66,8 @@ namespace
     gc_ms += dt;
     gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
     ++gcs;
+    last_event_kind = 1;
+    last_event_ms = dt;
   }
 
   void call_web(char const *name)
@@ -75,10 +83,61 @@ namespace
     }
   }
 
+  /* GG-020: bounded native telemetry ring. Samples are plain POD written in
+   * place; no jank allocation happens per frame. Fields exported to jank and
+   * JS through jank_gg_sample(i, field) and jank_gg_telemetry_json(). */
+  struct sample
+  {
+    double raf_ms, frame_ms, sim_ms, render_ms;
+    double heap, free_bytes, wasm_bytes, allocated;
+    double gc_no, event_kind, event_ms, entities, score;
+  };
+  int gg_entities{}, gg_score{}, gg_seed{};
+  constexpr size_t max_samples{ 1 << 14 };
+  sample samples[max_samples];
+  size_t sample_count{};
+  unsigned frame_index{};
+
+  void reset_telemetry()
+  {
+    sample_count = 0;
+    frame_index = 0;
+    gc_ms = gc_max_ms = 0;
+    gcs = 0;
+  }
+
+  void record_frame(double raf, double frame_ms, double sim_ms, double render_ms)
+  {
+    auto &s{ samples[sample_count % max_samples] };
+    s.raf_ms = raf;
+    s.frame_ms = frame_ms;
+    s.sim_ms = sim_ms;
+    s.render_ms = render_ms;
+    s.heap = GC_get_heap_size();
+    s.free_bytes = GC_get_free_bytes();
+    s.wasm_bytes = emscripten_get_heap_size();
+    s.allocated = GC_get_total_bytes();
+    s.gc_no = GC_get_gc_no();
+    s.event_kind = last_event_kind;
+    s.event_ms = last_event_ms;
+    s.entities = gg_entities;
+    s.score = gg_score;
+    ++sample_count;
+    last_event_kind = 0;
+    last_event_ms = 0;
+  }
+
   void frame()
   {
-    call_web("frame!");
+    auto const t0{ emscripten_get_now() };
+    call_web("step!");
+    auto const t1{ emscripten_get_now() };
+    call_web("draw!");
+    auto const t2{ emscripten_get_now() };
     collect_if_needed();
+    auto const t3{ emscripten_get_now() };
+    record_frame(t0, t3 - t0, t1 - t0, t2 - t1);
+    ++frame_index;
   }
 }
 
@@ -113,6 +172,102 @@ extern "C" EMSCRIPTEN_KEEPALIVE char const *jank_gg_checksum()
     jank::util::print_current_exception();
     return "error";
   }
+}
+
+extern "C" void gg_set_entities(int n) { gg_entities = n; }
+extern "C" void gg_set_score(int n) { gg_score = n; }
+extern "C" void gg_set_seed(int n) { gg_seed = n; }
+
+/* Request a full collection at the next frame boundary; returns the index
+ * the resulting sample will have, so tests can check where it lands. */
+extern "C" EMSCRIPTEN_KEEPALIVE int jank_gg_force_gc()
+{
+  force_next_gc = true;
+  return sample_count < max_samples ? sample_count : max_samples;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void jank_gg_reset_telemetry()
+{
+  reset_telemetry();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int jank_gg_sample_count()
+{
+  return sample_count < max_samples ? sample_count : max_samples;
+}
+
+/* field: 0 heap, 1 free, 2 frame_ms, 3 sim_ms, 4 render_ms, 5 gc_no,
+ * 6 event_kind, 7 event_ms, 8 entities, 9 score, 10 allocated, 11 wasm_bytes,
+ * 12 raf_ms. Oldest retained sample first. */
+extern "C" EMSCRIPTEN_KEEPALIVE double jank_gg_sample(int i, int field)
+{
+  auto const n{ jank_gg_sample_count() };
+  if(i < 0 || i >= n)
+  {
+    return 0;
+  }
+  auto const &s{ samples[(sample_count - n + i) % max_samples] };
+  switch(field)
+  {
+    case 0: return s.heap;
+    case 1: return s.free_bytes;
+    case 2: return s.frame_ms;
+    case 3: return s.sim_ms;
+    case 4: return s.render_ms;
+    case 5: return s.gc_no;
+    case 6: return s.event_kind;
+    case 7: return s.event_ms;
+    case 8: return s.entities;
+    case 9: return s.score;
+    case 10: return s.allocated;
+    case 11: return s.wasm_bytes;
+    case 12: return s.raf_ms;
+    default: return 0;
+  }
+}
+
+/* On-demand JSON export. Allocates only when asked, never per frame. */
+extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
+{
+  auto const n{ jank_gg_sample_count() };
+  size_t cap{ 4096 + static_cast<size_t>(n) * 300 };
+  auto *buf{ static_cast<char *>(std::malloc(cap)) };
+  size_t off{ (size_t)std::snprintf(buf, cap,
+                            "{\"commit\":\"%s\",\"collector\":\"between-frame\",\"memory\":\"%s\","
+                            "\"threshold\":%u,\"seed\":%d,\"samples\":[",
+#ifdef GG_COMMIT
+                            GG_COMMIT,
+#else
+                            "dev",
+#endif
+#ifdef MEMORY64
+                            "native64",
+#else
+                            "lowered",
+#endif
+                            GC_THRESHOLD,
+                            gg_seed) };
+  for(int i{}; i < n && off + 300 < cap; ++i)
+  {
+    off += (size_t)std::snprintf(buf + off, cap - off,
+                         "%s[%.3f,%.0f,%.0f,%.3f,%.3f,%.3f,%.0f,%.0f,%.3f,%.0f,%.0f,%.0f,%.0f]",
+                         i ? "," : "",
+                         jank_gg_sample(i, 12),
+                         jank_gg_sample(i, 0),
+                         jank_gg_sample(i, 1),
+                         jank_gg_sample(i, 2),
+                         jank_gg_sample(i, 3),
+                         jank_gg_sample(i, 4),
+                         jank_gg_sample(i, 5),
+                         jank_gg_sample(i, 6),
+                         jank_gg_sample(i, 7),
+                         jank_gg_sample(i, 8),
+                         jank_gg_sample(i, 9),
+                         jank_gg_sample(i, 10),
+                         jank_gg_sample(i, 11));
+  }
+  std::snprintf(buf + off, cap - off, "]}");
+  return buf;
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE GC_word jank_gc_allocated()

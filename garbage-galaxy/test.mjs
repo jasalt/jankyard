@@ -137,8 +137,6 @@ try {
     await until(`Module._jank_gg_debug(0) === ${PLAYING}`, 'touch run playing');
     const [tx, ty] = await run(`(r => [r.x + r.width / 4, r.y + r.height / 2])(Module.canvas.getBoundingClientRect())`);
     const before = await st(2);
-    await run(`window.__touches = []; ['touchstart','touchmove','touchend'].forEach(t =>
-      Module.canvas.addEventListener(t, e => window.__touches.push(t + ':' + e.targetTouches.length)));`);
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] });
     await sleep(400);
 
@@ -150,7 +148,27 @@ try {
     await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     console.log('touch move + fire PASS');
   }
-  console.log('PASS: menu, start, movement, fire, pause/resume, death, restart, checksum, determinism.');
+  // GG-020/021: a forced collection must land in the telemetry ring at the
+  // frame it was requested for, as a full-collection event whose duration is
+  // the measured one and whose gc_no advances by exactly one.
+  const gcBefore = await run('Module._jank_gg_sample(Module._jank_gg_sample_count() - 1, 5)');
+  const target = await run('Module._jank_gg_force_gc()');
+  await until(`Module._jank_gg_sample_count() > ${target + 2}`, 'samples after forced gc');
+  // The ring is oldest-first; if it has not wrapped, index target is the forced frame.
+  const ev = await run(`[${target}, ${target - 1}, ${target + 1}].map(i => [i,
+    Module._jank_gg_sample(i, 6), Module._jank_gg_sample(i, 7), Module._jank_gg_sample(i, 5)])`);
+  const hit = ev.find(([, kind]) => kind === 1);
+  assert.ok(hit, `forced collection recorded near sample ${target}: ${JSON.stringify(ev)}`);
+  assert.equal(hit[0], target, 'forced collection at requested frame');
+  assert.ok(hit[2] > 0, 'forced collection has measured duration');
+  assert.equal(hit[3], gcBefore + 1, 'gc_no advanced by one');
+  const [jsonText, liveCount] = await run(`(p => { const s = Module.UTF8ToString(Number(p)); Module._free(p);
+    return [s, Module._jank_gg_sample_count()]; })(Module._jank_gg_telemetry_json())`);
+  const json = JSON.parse(jsonText);
+  assert.equal(json.samples.length, liveCount, 'telemetry json sample count');
+  assert.equal(json.collector, 'between-frame', 'telemetry json collector');
+  console.log(`forced gc at sample ${target}: ${hit[2].toFixed(2)} ms, gc_no ${hit[3]}; json ${json.samples.length} samples`);
+  console.log('PASS: menu, start, movement, fire, pause/resume, death, restart, checksum, determinism, telemetry.');
   assert.deepEqual(errors, [], 'no console errors');
 } finally {
   ws?.close();

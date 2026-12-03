@@ -71,13 +71,33 @@ extern \"C\" int gg_touch_y(int index);")
       :start start}
      touch)))
 
-(defn frame! []
-  (let [input (sample-input)
-        state (sim/step-model global-state input)
-        _ (cpp/BeginDrawing)
-        _ (render/draw-frame! state)
-        _ (cpp/EndDrawing)]
+(cpp/raw "extern \"C\" void gg_set_entities(int n);
+extern \"C\" void gg_set_score(int n);
+extern \"C\" void gg_set_seed(int n);")
+
+(def show-telemetry true)
+
+(defn step!
+  "Simulation half of a frame. main.cpp times step! and draw! separately."
+  []
+  (when (cpp/IsKeyPressed cpp/KEY_TAB)
+    (def show-telemetry (not show-telemetry)))
+  (let [state (sim/step-model global-state (sample-input))]
+    (cpp/gg_set_entities (+ (count (:enemies state)) (count (:projectiles state))))
+    (cpp/gg_set_score (:score state))
+    (cpp/gg_set_seed (:seed state))
     (def global-state state)))
+
+(defn draw! []
+  (cpp/BeginDrawing)
+  (render/draw-frame! global-state)
+  (when show-telemetry
+    (render/draw-telemetry!))
+  (cpp/EndDrawing))
+
+(defn frame! []
+  (step!)
+  (draw!))
 
 (defn start-run! [seed]
   (def global-state (assoc (m/initial-model seed) :mode :playing)))

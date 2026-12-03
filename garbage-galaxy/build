@@ -140,7 +140,7 @@ fi
 
 em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" "${link[@]}" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
   -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB "${pack[@]}" \
-  -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_gg_debug,_jank_gg_checksum \
+  -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_gg_debug,_jank_gg_checksum,_jank_gg_force_gc,_jank_gg_reset_telemetry,_jank_gg_sample_count,_jank_gg_sample,_jank_gg_telemetry_json,_free \
   -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
   --shell-file shell.html -o "$out"
 echo "$out: lowered=$([[ $MEMORY == lowered ]] && echo yes || echo no) collector=between-frame"
