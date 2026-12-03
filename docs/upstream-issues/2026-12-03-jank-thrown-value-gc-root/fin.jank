@@ -1,0 +1,18 @@
+(ns fin
+  (:include "gc/gc.h"))
+
+(defn thrower [n] (throw (ex-info "boom" {:n n})))
+
+;; finally runs while the exception is in flight; the outer catch then reads it.
+(defn finally-then-catch [n]
+  (try
+    (try
+      (thrower n)
+      (finally
+        (dotimes [_ 4] (cpp/GC_gcollect))
+        (dotimes [i 200000] (vector i i))))
+    (catch cpp/jank.runtime.object_ref e
+      (:n (ex-data e)))))
+
+(defn -main [& _]
+  (println "expected 0..9:" (mapv finally-then-catch (range 10))))

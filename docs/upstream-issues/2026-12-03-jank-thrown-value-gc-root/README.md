@@ -60,12 +60,14 @@ error: An object of type `exception_info` was expected here, but a `persistent_v
 
 With `LD_PRELOAD` of [`exception-roots-preload.cpp`](exception-roots-preload.cpp), 5 of 5 runs printed the expected result.
 
+[`fin.jank`](fin.jank) collects in a `finally` instead and reads `e` in an outer `catch` (`run-main fin`). It failed with the same error in 3 of 3 runs, and printed the expected result in 3 of 3 runs with the preload.
+
 ## Cause
 
 - `codegen/cpp_processor.cpp` emits `throw static_cast<jank::runtime::object_ref>(…)` and `catch(jank::runtime::oref<jank::runtime::object> & e)`. `c_api.cpp` `jank_throw` also throws an `object_ref` by value.
 - `catch (T &)` binds `e` to the object inside the exception allocation; there is no stack copy.
 - libstdc++/libc++abi allocate that object with `malloc` (or an emergency pool). Both are outside BDWGC roots.
-- A `finally` body runs inside `catch(...)` before `throw;` rethrows, so the same gap applies to the in-flight value there.
+- A `finally` body runs inside `catch(...)` before `throw;` rethrows, so the in-flight value is equally unrooted there (`fin.jank`).
 
 ## Possible fixes
 
