@@ -57,6 +57,8 @@ The other files change only the expression in the loop.
 
 One run each.
 
+The AOT wasm64 build leaks too ([probe](../../../jank-flappy-wasm/probes/#native-memory-owned-by-collected-objects)): over 80,000 calls, `re-pattern` grew dlmalloc by ~670 B per call and `ex-info` by ~32 B (cpptrace has no unwinder there). The same finalizer kept both flat.
+
 ## Workaround
 
 [`refin.jank`](refin.jank) registers a finalizer that runs the destructor when BDWGC frees the object:
