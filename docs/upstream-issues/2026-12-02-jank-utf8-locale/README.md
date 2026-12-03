@@ -7,6 +7,7 @@ Duplicate check: no match among the 460 jank issues (83 open), searched by
 title and body on 2026-12-02 (locale, `LANG`, `LC_CTYPE`, `mbrtowc`, Unicode,
 UTF-8). Related, closed: [#277](https://github.com/jank-lang/jank/issues/277)
 (the same lexer error, on macOS).
+Related in jankifier's repros, a different locale bug: [LU82](https://github.com/pfeodrippe/jankifier/blob/cda0b7efb27088c2fe8ab71091d92981e2df2fc9/specs/repros.md?plain=1#L3720) (reading any `#inst` throws where the `en_US.UTF-8` locale isn't installed).
 
 Local context: jank-time-tracker's `view_model.jank` and `qt.jank` have literals
 such as `"Loading tasks…"`, so they don't compile where `LANG` is unset.

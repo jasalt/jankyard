@@ -4,6 +4,7 @@ Status: found 2026-12-02 while porting glimmer-qt to jank; not reported yet.
 Upstream: [jank-lang/jank issues](https://github.com/jank-lang/jank/issues).
 Duplicate check: no match among the 460 jank issues (83 open), searched by
 title and body on 2026-12-02. Related, different mechanism: [#854](https://github.com/jank-lang/jank/issues/854) (thread_local destructors at exit).
+Possibly related in jankifier's repros: [S1](https://github.com/pfeodrippe/jankifier/blob/cda0b7efb27088c2fe8ab71091d92981e2df2fc9/specs/repros.md?plain=1#L4032) under "Left out" (a crash at exit after printing an exception, "might be #854"; no mechanism given).
 
 Local context: two `gui-dev` sessions of jank-time-tracker (a Qt app run with `jank run-main` and an nREPL server) segfaulted when `-main` returned while an nREPL eval was in flight. The segfault replaced the error that had ended `-main`.
 

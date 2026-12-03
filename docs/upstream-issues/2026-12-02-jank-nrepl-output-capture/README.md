@@ -4,6 +4,7 @@ Status: found 2026-12-02 while porting glimmer-qt to jank; not reported yet.
 Upstream: [jank-lang/jank issues](https://github.com/jank-lang/jank/issues).
 Duplicate check: no match among the 460 jank issues (83 open), searched by
 title and body on 2026-12-02. Related nREPL issues found: [#1169](https://github.com/jank-lang/jank/issues/1169), [#1022](https://github.com/jank-lang/jank/issues/1022) (both closed, not about output).
+Same finding in jankifier's repros: [N4 and N5](https://github.com/pfeodrippe/jankifier/blob/cda0b7efb27088c2fe8ab71091d92981e2df2fc9/specs/repros.md?plain=1#L126) under "Corrupts data" (two connections swap `:out` in 20 of 20 rounds; afterwards the server's stdout can point at a deleted temp file). Not reported there either.
 
 Local context: in a Qt app under nREPL, messages the GUI thread printed while an unrelated eval was running arrived in that eval's reply, and nothing reached the terminal.
 

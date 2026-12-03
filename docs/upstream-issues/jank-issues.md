@@ -58,6 +58,18 @@ Also checked on 2026-12-02 and not filed, because jank behaves as intended:
   `(cpp/QPalette. (.palette w))`, takes it. It works from jank with enum
   arguments and temporaries.
 
+## Overlap with jankifier's repros
+
+Checked 2026-12-03 against pfeodrippe/jankifier's
+[`specs/repros.md`](https://github.com/pfeodrippe/jankifier/blob/cda0b7efb27088c2fe8ab71091d92981e2df2fc9/specs/repros.md)
+(at `cda0b7e`). Each draft below links the matching entry in its header.
+
+- Same finding: `nrepl-output-capture` = N4 and N5 (under "Corrupts data"); `string-nth-bytes` = LV65 (with LV66 related).
+- Related: `utf8-locale` ~ LU82 (`#inst` locale), `jit-teardown-race` ~ S1 (crash at exit), `catch-default-binds-nil` ~ LV7 (`error_ref` not catchable as an object).
+- Not there: the other drafts, including both GC ones from 2026-12-03.
+
+None of the matches is marked reported there.
+
 ## Drafts to send manually
 
 None of these has been posted, and none is posted from here. To send one, open

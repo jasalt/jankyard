@@ -4,6 +4,7 @@ Status: found 2026-12-02 while porting glimmer-qt to jank; not reported yet.
 Upstream: [jank-lang/jank issues](https://github.com/jank-lang/jank/issues).
 Duplicate check: no match among the 460 jank issues (83 open), searched by
 title and body on 2026-12-02. Related: [#1029](https://github.com/jank-lang/jank/issues/1029) (open: move `error_ref` into `exception_info`), [#558](https://github.com/jank-lang/jank/issues/558) (closed: catch specific types), [#981](https://github.com/jank-lang/jank/issues/981) (closed: catching unknown exceptions).
+Related in jankifier's repros: [LV7](https://github.com/pfeodrippe/jankifier/blob/cda0b7efb27088c2fe8ab71091d92981e2df2fc9/specs/repros.md?plain=1#L3756) (read, analysis and load errors are `jank::error_ref`, which no `(catch ... e)` of an object sees). Same root as #1029.
 
 Local context: glimmer's `on-throw` (run a cleanup, then let any exception continue) and jank-time-tracker's `failure` (any exception's message) can't use the catch-all, so they use `finally` with a completion flag and three typed `catch` clauses.
 

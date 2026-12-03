@@ -7,6 +7,7 @@ Duplicate check: no match among the 460 jank issues (83 open), searched by
 title and body on 2026-12-02 (`nth`, `count`, string, bytes, UTF-8, Unicode).
 Related, closed: [#277](https://github.com/jank-lang/jank/issues/277),
 [#422](https://github.com/jank-lang/jank/issues/422) (reading non-ASCII text).
+Same finding in jankifier's repros: [LV65](https://github.com/pfeodrippe/jankifier/blob/cda0b7efb27088c2fe8ab71091d92981e2df2fc9/specs/repros.md?plain=1#L1939) (`nth` of a string returns one byte). Related there: [LV66](https://github.com/pfeodrippe/jankifier/blob/cda0b7efb27088c2fe8ab71091d92981e2df2fc9/specs/repros.md?plain=1#L1948) (`get` and `contains?` on a string index bytes). Neither reported there.
 
 Local context: jank-time-tracker's `http/escape` walks a string's bytes through
 a `std::string`, because `(int (nth s i))` gave 0 for every byte of a
