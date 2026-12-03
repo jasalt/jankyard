@@ -48,8 +48,44 @@ __attribute__((noinline)) static bool check() {
   return value.raw() == slot.raw() && integer_value(value) == 5000000007LL
       && integer_value(constant) == 5000000042LL;
 }
+// The first operand is still needed after evaluating the second. Its only
+// intended root here is in the generated arity, not in this native helper.
+static bool throw_next;
+struct unwind_probe {};
+__attribute__((noinline)) rt::object_ref make_temp() {
+  auto value = _jank_int(5000000023LL);
+  watch(value, 2);
+  return value;
+}
+__attribute__((noinline)) int collect_next() {
+  collect();
+  if (throw_next) throw unwind_probe{};
+  return 17;
+}
+rt::object_ref first_arg(rt::object_ref v, int n) {
+  if (n != 17) std::abort();
+  return v;
+}
+__attribute__((noinline)) static bool call_nested() {
+  try {
+    auto v = NESTED_VALUE(rt::object_ref{_jank_null{}});
+    return !throw_next && finalized == 4 &&
+      static_cast<rt::obj::integer *>(rt::detail::as_pointer(v.raw()))->data == 5000000023LL;
+  } catch (unwind_probe const &) {
+    return throw_next && finalized == 4;
+  }
+}
 int main(int argc, char **argv) {
   GC_INIT(); GC_set_finalize_on_demand(1);
+  if (argc > 1 && std::strncmp(argv[1], "nested-", 7) == 0) {
+    throw_next = std::strcmp(argv[1], "nested-throw") == 0;
+    watch(_jank_int(5000000000LL), 4);
+    if (!call_nested()) { std::fprintf(stderr, "nested live check: finalized=%u\n", finalized); return 1; }
+    collect();
+    if (finalized != 6) { std::fprintf(stderr, "nested release: finalized=%u\n", finalized); return 1; }
+    std::printf("%s: only control finalized inside call; temporary finalized after exit\n", argv[1]);
+    return 0;
+  }
   test_native = argc > 1 && std::strncmp(argv[1], "native-", 7) == 0;
   root_native = test_native && std::strcmp(argv[1], "native-root") == 0;
   // Deliberately register exactly the module global used by module-value.

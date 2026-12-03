@@ -2,3 +2,5 @@
 (cpp/raw "extern \"C\" void force_collection();")
 (defn keep-live [x] (cpp/force_collection) x)
 (defn module-value [] 5000000042)
+(cpp/raw "extern jank::runtime::object_ref make_temp(); extern int collect_next(); extern jank::runtime::object_ref first_arg(jank::runtime::object_ref, int);")
+(defn nested-value [] (cpp/first_arg (cpp/make_temp) (cpp/collect_next)))

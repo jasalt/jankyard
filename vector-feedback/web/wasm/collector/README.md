@@ -63,8 +63,25 @@ The copies must stay in memory. An earlier version wrote them to a static buffer
 
 This gives correct roots only at points where every live jank frame is suspended in an Asyncify-instrumented import. It is not the general case: a collection triggered by an allocation inside running jank code still can't see that code's wasm locals. JSPI provides no such range at all (see the [flappy-bird README](../../../../jank-flappy-wasm/README.md#garbage-collection-what-is-rooted-and-why-it-is-safe)).
 
-**Follow-up:** the [AOT integration witness](../integration/README.md) runs two actual Jank-generated arities with a registered module global and caller-side root slot, including negative controls for each.
+## Which references need roots?
 
-**Host boundary:** a [two-module WasmGC/BDWGC probe](../../../../jank-flappy-wasm/probes/) checks both a missing host root and conservative retention by a tagged *integer*. The [lowered-memory browser build](../../../../jank-flappy-wasm/README.md#browser-target-without-the-memory64-feature) changes the memory index type, not these GC semantics.
+WasmGC traces engine-managed references; BDWGC scans registered linear memory. Neither treats an i64 in a WasmGC struct as an edge into the Jank heap. The [two-module Node probe](../../../../jank-flappy-wasm/probes/) uses real Jank C API values:
 
-**Integration consequence:** backporting the configuration change gets a usable *allocator and collector for explicitly rooted references*, not a drop-in GC for arbitrary compiled Jank. A runtime port needs to register module/global storage and keep all live references visible across every possible collection (for example via compiler-maintained shadow root slots, or a separately validated Wasm-local scanning mechanism). Spilling just the witness local is not a general fix. Typed allocation, optimized Jank-generated frames, threads, and browser behavior were not validated; this probe does not link libjank.
+| Value carried in the engine-managed struct | Observed across collection |
+|---|---|
+| Immediate Jank integer | Five signed i32 inputs, including both endpoints, round-tripped after BDWGC collection and a requested engine GC. The tagged word is the value; no Jank allocation to retain. This does not cover boxed integers. |
+| Token for a Jank string | The struct survived but the string and unreachable control both finalized. With the string also in a registered Jank slot, only the control finalized; after clearing the slot the string finalized too. |
+
+Precision matters in the other direction: a *scanned linear-memory* slot holding a Jank integer equal to the string's address also retained the string in this test. BDWGC masks off the high bits distinguishing an immediate integer from a pointer. This is a constructed collision, not a measured game leak. [Lowering the browser memory index width](../../../../jank-flappy-wasm/README.md#browser-target-without-the-memory64-feature) doesn't change either heap's ownership rules.
+
+## Can generated code protect a value during a call?
+
+Yes, for the tested calls, without Asyncify. The [AOT integration probe](../integration/README.md) inserts an addressable, scoped root slot in a scratch copy of Jank's emitted C++. At `-O2 -flto`, the slot puts a tagged reference on the linear-memory C stack where BDWGC can see it. Compiler barriers keep the stores observable. Zeroing the slot at scope exit mattered to the release control in the argument test.
+
+- **Arguments:** an argument rooted in its generated frame survived a native call that collected; the caller did not have to retain it. But an independent heap integer created by the native callee finalized prematurely unless the callee rooted it too.
+- **Expression temporaries:** in `(first_arg (make_temp) (collect_next))`, the first operand is a newly boxed integer and the second triggers collection. With unchanged emitted code, **both** the temporary and unreachable control finalized inside that call. With a slot for the first operand, only the control finalized and the arity returned the correct integer.
+- **Exceptional exit:** when the second operand collected and then threw a C++ sentinel, the same slot protected the temporary during collection. After the exception unwound past the generated frame and was caught, another collection finalized the temporary. This tested `-fexceptions` with a pointer-free exception, not the lifetime of a Jank object carried *by* an exception.
+
+Reproduce the positive, negative and release controls with the integration directory's [`./run`](../integration/run). No production emitter was changed. A compiler pass would need to cover not only named bindings but already-evaluated operands that remain live while later operands run. Unknown native callees still need their own root discipline or a no-collection region. These are correctness checks, not pause measurements.
+
+**Integration consequence:** backporting the configuration change gets a usable *allocator and collector for explicitly rooted references*, not a drop-in GC for arbitrary compiled Jank. A runtime port needs to register module/global storage and keep all live references visible across every possible collection (for example via compiler-maintained shadow root slots, or a separately validated Wasm-local scanning mechanism). Spilling just the witness local is not a general fix. The original C probe alone does not link libjank or validate typed allocation, compiled Jank frames, threads or browser behavior; the separate witnesses above test only the specified cases.
