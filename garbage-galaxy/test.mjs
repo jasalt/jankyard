@@ -35,10 +35,13 @@ try {
     pending.get(m.id)?.(m);
   };
   const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-  const run = async expression =>
-    (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.result?.value;
+  const run = async expression => {
+    const r = (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result;
+    if (r.exceptionDetails) throw Error(`page: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+    return r.result?.value;
+  };
   const until = async (expression, what) => {
-    for (let n = 0; n < 1200; n++) { if (await run(expression)) return; await sleep(25); }
+    for (let n = 0; n < 1200; n++) { if (await run(expression).catch(() => false)) return; await sleep(25); }
     throw Error(`timed out: ${what}\n${errors.join('\n')}`);
   };
   const shot = async name => writeFile(`${here}/target/${name}.png`,
@@ -168,7 +171,39 @@ try {
   assert.equal(json.samples.length, liveCount, 'telemetry json sample count');
   assert.equal(json.collector, 'between-frame', 'telemetry json collector');
   console.log(`forced gc at sample ${target}: ${hit[2].toFixed(2)} ms, gc_no ${hit[3]}; json ${json.samples.length} samples`);
-  console.log('PASS: menu, start, movement, fire, pause/resume, death, restart, checksum, determinism, telemetry.');
+  // GG-022: attract mode. Same seed + frames on two fresh pages must reach the
+  // same final checksum, even when the second run is disturbed by extra forced
+  // collections (collector timing must not leak into the simulation).
+  const attract = async (disturb) => {
+    await send('Page.reload', { ignoreCache: true });
+    await until(`typeof Module._jank_gg_debug === 'function' && Module.ctx`, 'attract boot');
+    await run('Module._jank_gg_start_attract(4242, 900)');
+    await until('Module._jank_gg_debug(10) > 0', 'attract started');
+    if (disturb)
+      await run(`window.__dist = setInterval(() => Module._jank_gg_force_gc(), 97)`);
+    for (let n = 0; n < 2400 && await run('Module._jank_gg_debug(10)') !== 0; n++) await sleep(25);
+    assert.equal(await run('Module._jank_gg_debug(10)'), 0, 'attract run finished');
+    if (disturb) await run('clearInterval(window.__dist)');
+    return JSON.parse(await run(`(p => { const s = Module.UTF8ToString(Number(p)); Module._free(p); return s; })(Module._jank_gg_telemetry_json())`));
+  };
+  const a1 = await attract(false);
+  const a2 = await attract(true);
+  assert.equal(a1.label, 'attract');
+  assert.equal(a1.seed, 4242);
+  assert.ok(a1.browser.includes('Chrome'), 'browser recorded');
+  assert.ok(Math.abs(a1.samples.length - 900) <= 2, `attract samples ${a1.samples.length}`);
+  assert.ok(a2.gcs > a1.gcs, `disturbed run collected more (${a1.gcs} vs ${a2.gcs})`);
+  assert.equal(a1.checksum, a2.checksum, 'attract checksum independent of collection timing');
+  const finalScore = a1.samples.at(-1)[10];
+  assert.ok(finalScore > 0, 'autopilot scores');
+  // Leaving the finished run returns to manual play with a live ring again.
+  await press('Enter', 'Enter', 13);
+  await until('Module._jank_gg_debug(10) === -1 && Module._jank_gg_debug(0) === 0', 'back to menu');
+  const c0 = await run('Module._jank_gg_sample_count()');
+  await sleep(300);
+  assert.ok(await run('Module._jank_gg_sample_count()') > c0, 'manual telemetry resumes');
+  console.log(`attract seed 4242 x 900: checksum ${a1.checksum} (gcs ${a1.gcs} vs disturbed ${a2.gcs}), score ${finalScore}`);
+  console.log('PASS: menu, start, movement, fire, pause/resume, death, restart, checksum, determinism, telemetry, attract.');
   assert.deepEqual(errors, [], 'no console errors');
 } finally {
   ws?.close();

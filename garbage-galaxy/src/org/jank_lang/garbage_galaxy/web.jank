@@ -5,7 +5,8 @@
   (:include "raylib.h")
   (:require [org.jank-lang.garbage-galaxy.model :as m]
             [org.jank-lang.garbage-galaxy.simulation :as sim]
-            [org.jank-lang.garbage-galaxy.render :as render]))
+            [org.jank-lang.garbage-galaxy.render :as render]
+            [org.jank-lang.garbage-galaxy.attract :as attract]))
 
 (def global-state (m/initial-model 20261203))
 
@@ -75,24 +76,57 @@ extern \"C\" int gg_touch_y(int index);")
 
 (cpp/raw "extern \"C\" void gg_set_entities(int n);
 extern \"C\" void gg_set_score(int n);
-extern \"C\" void gg_set_seed(int n);")
+extern \"C\" void gg_set_seed(int n);
+extern \"C\" void gg_end_attract();")
 
 (def show-telemetry true)
+
+;; nil for manual play, else {:seed s :frames total :tick t}. While a run is
+;; active the simulation consumes only attract/input, one step per rendered
+;; frame, so its final checksum is independent of timing and collector.
+(def attract-run nil)
+
+(defn- publish! [state]
+  (cpp/gg_set_entities (+ (count (:enemies state)) (count (:projectiles state))))
+  (cpp/gg_set_score (:score state))
+  (cpp/gg_set_seed (:seed state))
+  (def global-state state))
+
+(defn start-attract!
+  "Called by the host between frames, after it has collected and reset the
+   telemetry ring."
+  [seed frames]
+  (def attract-run {:seed seed :frames frames :tick 0})
+  (publish! (assoc (m/initial-model seed) :mode :playing)))
+
+(defn- attract-done? []
+  (>= (:tick attract-run) (:frames attract-run)))
 
 (defn step!
   "Simulation half of a frame. main.cpp times step! and draw! separately."
   []
   (when (cpp/IsKeyPressed cpp/KEY_TAB)
     (def show-telemetry (not show-telemetry)))
-  (let [state (sim/step-model global-state (sample-input))]
-    (cpp/gg_set_entities (+ (count (:enemies state)) (count (:projectiles state))))
-    (cpp/gg_set_score (:score state))
-    (cpp/gg_set_seed (:seed state))
-    (def global-state state)))
+  (cond
+    (nil? attract-run)
+    (publish! (sim/step-model global-state (sample-input)))
+
+    (not (attract-done?))
+    (let [tick (:tick attract-run)]
+      (def attract-run (assoc attract-run :tick (inc tick)))
+      (publish! (sim/step-model global-state (attract/input global-state tick))))
+
+    ;; Finished: hold the final state for export until Enter returns to menu.
+    (cpp/IsKeyPressed cpp/KEY_ENTER)
+    (do (def attract-run nil)
+        (cpp/gg_end_attract)
+        (publish! (m/initial-model (:seed global-state))))))
 
 (defn draw! []
   (cpp/BeginDrawing)
   (render/draw-frame! global-state)
+  (when attract-run
+    (render/draw-attract! attract-run (attract-done?) (m/checksum-model global-state)))
   (when show-telemetry
     (render/draw-telemetry!))
   (cpp/EndDrawing))
@@ -117,5 +151,6 @@ extern \"C\" void gg_set_seed(int n);")
    (count (:projectiles global-state))
    (:deaths global-state)
    (:seed global-state)
-     (:frames global-state)
-     (cpp/gg_touch_count)])
+   (:frames global-state)
+   (cpp/gg_touch_count)
+   (if attract-run (- (:frames attract-run) (:tick attract-run)) -1)])

@@ -1,0 +1,38 @@
+(ns org.jank-lang.garbage-galaxy.attract
+  "Deterministic attract-mode autopilot. Input is a pure function of the
+   model and the attract tick: no clock, no browser input, no host state. So
+   every collector build replaying the same seed and duration sees the same
+   input stream and must reach the same final checksum."
+  (:require [org.jank-lang.garbage-galaxy.model :as m]))
+
+(defn- manhattan [a b]
+  (+ (abs (- (:x a) (:x b))) (abs (- (:y a) (:y b)))))
+
+(defn- sign [x] (cond (pos? x) 1 (neg? x) -1 :else 0))
+
+(defn- nearest [p enemies]
+  (when (seq enemies)
+    (reduce (fn [best e] (if (< (manhattan p e) (manhattan p best)) e best))
+            enemies)))
+
+(defn input
+  "Autopilot: aim and fire at the nearest enemy; back away from it when it is
+   close, otherwise drift around a slow orbit of the arena center. Dash
+   periodically when threatened. Restart immediately after game over."
+  [model tick]
+  (let [p (:player model)
+        target (nearest p (:enemies model))
+        ;; Orbit waypoint: an integer square path, 4 corners x 120 ticks.
+        corner (mod (quot tick 120) 4)
+        wx (if (< corner 2) 330 630)
+        wy (if (or (= corner 0) (= corner 3)) 200 340)]
+    {:start (= :over (:mode model))
+     :pause false
+     :fire (some? target)
+     :aim (if target
+            [(- (:x target) (:x p)) (- (:y target) (:y p))]
+            [1 0])
+     :dash (and target (< (manhattan p target) 90) (zero? (mod tick 40)))
+     :move (if (and target (< (manhattan p target) 140))
+             [(sign (- (:x p) (:x target))) (sign (- (:y p) (:y target)))]
+             [(sign (- wx (:x p))) (sign (- wy (:y p)))])}))

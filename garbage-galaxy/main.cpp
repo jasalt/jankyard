@@ -22,12 +22,17 @@ EM_JS(int, gg_touch_count, (), { return Module.ggTouches.length; });
 EM_JS(int, gg_touch_x, (int i), { return Module.ggTouches[i] ? Module.ggTouches[i][0] : -1; });
 EM_JS(int, gg_touch_y, (int i), { return Module.ggTouches[i] ? Module.ggTouches[i][1] : -1; });
 
+EM_JS(void, gg_user_agent, (char *out, int size), {
+  stringToUTF8(navigator.userAgent.split(String.fromCharCode(34)).join("").split(String.fromCharCode(92)).join(""), Number(out), size);
+});
+
 extern "C" jank_object_ref jank_var_intern_c(char const *, char const *);
 extern "C" jank_object_ref jank_deref(jank_object_ref);
 extern "C" jank_object_ref jank_call0(jank_object_ref);
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_model();
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_simulation();
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_render();
+extern "C" void jank_load_org_jank_lang_garbage_galaxy_attract();
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_web();
 extern "C" char __global_base, __heap_base;
 namespace jank::util { void print_current_exception(); }
@@ -127,8 +132,15 @@ namespace
     last_event_ms = 0;
   }
 
+  void start_pending_attract();
+  /* Attract frames still to record; -1 when not in an attract run. Once it
+   * reaches 0 the ring is frozen so the export covers exactly the run. */
+  int attract_frames_left{ -1 };
+
   void frame()
   {
+    start_pending_attract();
+    bool const recording{ attract_frames_left != 0 };
     auto const t0{ emscripten_get_now() };
     call_web("step!");
     auto const t1{ emscripten_get_now() };
@@ -136,14 +148,21 @@ namespace
     auto const t2{ emscripten_get_now() };
     collect_if_needed();
     auto const t3{ emscripten_get_now() };
-    record_frame(t0, t3 - t0, t1 - t0, t2 - t1);
+    if(recording)
+    {
+      record_frame(t0, t3 - t0, t1 - t0, t2 - t1);
+      if(attract_frames_left > 0)
+      {
+        --attract_frames_left;
+      }
+    }
     ++frame_index;
   }
 }
 
 /* Read-only debug vector published by web/debug-vec: 0 mode (0 menu, 1
  * playing, 2 paused, 3 game-over), 1 score, 2 player x, 3 player y,
- * 4 enemy count, 5 projectile count, 6 deaths, 7 run seed, 8 frame count, 9 touch count. It never writes
+ * 4 enemy count, 5 projectile count, 6 deaths, 7 run seed, 8 frame count, 9 touch count, 10 attract frames left (-1 = manual). It never writes
  * game state. */
 extern "C" jank_object_ref jank_call2(jank_object_ref, jank_object_ref, jank_object_ref);
 extern "C" jank_object_ref jank_integer_create(long long);
@@ -184,6 +203,60 @@ extern "C" EMSCRIPTEN_KEEPALIVE int jank_gg_force_gc()
 {
   force_next_gc = true;
   return sample_count < max_samples ? sample_count : max_samples;
+}
+
+/* GG-022: start a deterministic attract run at the next frame boundary.
+ * Collect first, then reset the ring, so every collector build starts its
+ * measured window from the same post-boot state. */
+namespace
+{
+  int pending_attract_seed{}, pending_attract_frames{};
+  bool attract_pending{};
+  char run_label[16]{ "manual" };
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void jank_gg_start_attract(int seed, int frames)
+{
+  pending_attract_seed = seed;
+  pending_attract_frames = frames;
+  attract_pending = true;
+}
+
+namespace
+{
+  void start_pending_attract()
+  {
+    if(!attract_pending)
+    {
+      return;
+    }
+    attract_pending = false;
+    try
+    {
+      jank_call2(jank_deref(jank_var_intern_c(web_ns, "start-attract!")),
+                 jank_integer_create(pending_attract_seed),
+                 jank_integer_create(pending_attract_frames));
+    }
+    catch(...)
+    {
+      jank::util::print_current_exception();
+      return;
+    }
+    force_next_gc = true;
+    collect_if_needed();
+    reset_telemetry();
+    attract_frames_left = pending_attract_frames;
+    std::snprintf(run_label, sizeof(run_label), "attract");
+  }
+}
+
+/* Called from web/step! when the player leaves a finished attract run:
+ * resume recording a fresh manual window. */
+extern "C" void gg_end_attract()
+{
+  attract_frames_left = -1;
+  reset_telemetry();
+  std::snprintf(run_label, sizeof(run_label), "manual");
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void jank_gg_reset_telemetry()
@@ -232,9 +305,16 @@ extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
   auto const n{ jank_gg_sample_count() };
   size_t cap{ 4096 + static_cast<size_t>(n) * 300 };
   auto *buf{ static_cast<char *>(std::malloc(cap)) };
+  /* navigator.userAgent, with JSON-breaking characters dropped. */
+  char browser[256];
+  gg_user_agent(browser, sizeof(browser));
   size_t off{ (size_t)std::snprintf(buf, cap,
                             "{\"commit\":\"%s\",\"collector\":\"between-frame\",\"memory\":\"%s\","
-                            "\"threshold\":%u,\"seed\":%d,\"samples\":[",
+                            "\"threshold\":%u,\"seed\":%d,\"label\":\"%s\",\"frames\":%d,"
+                            "\"checksum\":\"%s\",\"browser\":\"%s\",\"gcs\":%u,\"gc_ms\":%.3f,"
+                            "\"gc_max_ms\":%.3f,\"fields\":[\"raf_ms\",\"heap\",\"free\",\"frame_ms\","
+                            "\"sim_ms\",\"render_ms\",\"gc_no\",\"event_kind\",\"event_ms\","
+                            "\"entities\",\"score\",\"allocated\",\"wasm_bytes\"],\"samples\":[",
 #ifdef GG_COMMIT
                             GG_COMMIT,
 #else
@@ -246,7 +326,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
                             "lowered",
 #endif
                             GC_THRESHOLD,
-                            gg_seed) };
+                            gg_seed,
+                            run_label,
+                            n,
+                            jank_gg_checksum(),
+                            browser,
+                            gcs,
+                            gc_ms,
+                            gc_max_ms) };
   for(int i{}; i < n && off + 300 < cap; ++i)
   {
     off += (size_t)std::snprintf(buf + off, cap - off,
@@ -314,6 +401,8 @@ int main(int argc, char const **argv)
                          &jank_load_org_jank_lang_garbage_galaxy_model);
     jank_module_register("org.jank-lang.garbage-galaxy.simulation",
                          &jank_load_org_jank_lang_garbage_galaxy_simulation);
+    jank_module_register("org.jank-lang.garbage-galaxy.attract",
+                         &jank_load_org_jank_lang_garbage_galaxy_attract);
     jank_module_register("org.jank-lang.garbage-galaxy.render",
                          &jank_load_org_jank_lang_garbage_galaxy_render);
     jank_module_register(web_ns, &jank_load_org_jank_lang_garbage_galaxy_web);

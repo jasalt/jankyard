@@ -160,6 +160,21 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
                (int (- (/ m/screen-width 2) (/ (cpp/MeasureText text size) 2)))
                y size argb))
 
+(defn draw-attract!
+  "Attract banner. The checksum shown on completion is the same value the
+   JSON export records."
+  [run done? checksum]
+  (if done?
+    (do
+      (cpp/gg_rect 250 150 460 150 0x0b0716e0)
+      (cpp/gg_rect_lines 250 150 460 150 cyan)
+      (center-text! "ATTRACT RUN COMPLETE" 170 30 cyan)
+      (center-text! (str "SEED " (:seed run) "  FRAMES " (:frames run)) 214 18 amber)
+      (center-text! (str "CHECKSUM " checksum) 240 18 amber)
+      (center-text! "DOWNLOAD JSON BELOW  ·  ENTER FOR MENU" 272 14 magenta))
+    (cpp/gg_text (str "ATTRACT  " (- (:frames run) (:tick run)) " FRAMES LEFT")
+                 380 20 16 magenta)))
+
 (defn draw-frame! [s]
   (cpp/gg_gradient m/screen-width m/screen-height 0x0b0716ff 0x1b0b33ff)
   (draw-grid!)

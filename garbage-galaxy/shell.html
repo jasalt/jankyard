@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Garbage Galaxy · jank on WebAssembly</title>
-<style>body{margin:0;background:#0b0716;color:#bbb;font:14px system-ui;display:grid;place-items:center;min-height:100vh}canvas{display:block;touch-action:none}p{text-align:center;max-width:min(960px,94vw)}a{color:#9cf}#log{white-space:pre-wrap}</style></head>
+<style>body{margin:0;background:#0b0716;color:#bbb;font:14px system-ui;display:grid;place-items:center;min-height:100vh}canvas{display:block;touch-action:none}p{text-align:center;max-width:min(960px,94vw)}a{color:#9cf}#log{white-space:pre-wrap}#lab{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}#lab button,#lab input{background:#1b0b33;color:#0ff;border:1px solid #0ff6;padding:4px 10px;font:inherit}#lab button:disabled{opacity:.4}</style></head>
 <body><main>
 <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
 <p><b>Garbage Galaxy</b> — a neon arena survival game with a real BDWGC collector, AOT-compiled from jank to WebAssembly
@@ -9,7 +9,9 @@ with 64-bit memory addressing (Memory64; try Chrome or Firefox, not Safari)
 #else
 with 32-bit memory addressing
 #endif
-. Move with WASD, aim and fire with the mouse, dash with Shift, pause with P, restart with Enter. Touch: drag the left half to move, touch the right half to fire, tap the pause icon to pause. · <a href="https://github.com/jasalt/jankyard/tree/master/jankyard/garbage-galaxy">Source</a></p><pre id="log"></pre></main>
+. Move with WASD, aim and fire with the mouse, dash with Shift, pause with P, restart with Enter. Touch: drag the left half to move, touch the right half to fire, tap the pause icon to pause. · <a href="https://github.com/jasalt/jankyard/tree/master/jankyard/garbage-galaxy">Source</a></p><div id="lab">Attract seed <input id="seed" value="20261203" size="9" inputmode="numeric"> frames <input id="frames" value="1800" size="5" inputmode="numeric">
+<button id="attract">Run attract</button><button id="download">Download telemetry JSON</button></div>
+<pre id="log"></pre></main>
 <script>
 var log = document.getElementById('log');
 var Module = { canvas: document.getElementById('canvas'), print: t => console.log(t),
@@ -28,6 +30,26 @@ function ggUpdateTouches(e) {
 for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel'])
   Module.canvas.addEventListener(name, ggUpdateTouches, { passive: true });
 window.addEventListener('blur', () => { Module.ggTouches = []; });
+// GG-022: attract runs start at the next frame boundary in main.cpp; the
+// export is generated natively on demand and freed immediately.
+document.getElementById('attract').onclick = () => {
+  const seed = parseInt(document.getElementById('seed').value, 10) | 0;
+  const frames = Math.max(60, parseInt(document.getElementById('frames').value, 10) | 0);
+  Module._jank_gg_start_attract(seed, frames);
+  Module.canvas.focus();
+};
+function ggTelemetry() {
+  const p = Module._jank_gg_telemetry_json();
+  try { return JSON.parse(Module.UTF8ToString(Number(p))); } finally { Module._free(p); }
+}
+document.getElementById('download').onclick = () => {
+  const t = ggTelemetry();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(t)], { type: 'application/json' }));
+  a.download = `garbage-galaxy-${t.collector}-${t.memory}-${t.label}-${t.seed}-${t.checksum}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 </script>
 {{{ SCRIPT }}}
 </body></html>

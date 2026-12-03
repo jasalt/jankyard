@@ -20,10 +20,6 @@
 
 ## Next — observatory and collector fleet
 
-- [ ] **GG-022 — Add deterministic attract mode and JSON export.**  
-  Implement seeded autopilot input, fixed-duration runs and raw-sample download.
-  Export commit, browser, collector mode, memory mode, seed and final checksum.
-
 - [ ] **GG-023 — Add Stopwatch.**  
   Build the patched spill stop-the-world page with the same game AOT input.
   Acceptance: identical attract-mode checksum and at least three interleaved
@@ -110,6 +106,22 @@
 
 ## Done
 
+- [x] **GG-022 — Deterministic attract mode and JSON export.**  
+  `attract.jank` computes autopilot input in jank from the model and the
+  tick: it aims at the nearest enemy, backs off when close, orbits otherwise and
+  restarts after game over. `jank_gg_start_attract(seed, frames)` starts a run
+  at a frame boundary: collect, reset the ring, then record exactly `frames`
+  samples. The page's attract button and "Download telemetry JSON" export
+  commit, browser UA, collector, memory mode, threshold, seed, label, frame
+  count, final checksum, GC totals and the raw samples. `test.mjs`: seed 4242
+  × 900 frames gives checksum 1739581390 both undisturbed (2 GCs) and with a
+  forced collection every 97 ms (154 GCs), so collection timing does not
+  leak into the simulation. `bench.mjs` now uses attract runs:
+  3 × 1800 frames, seed 20261203, all checksum 3502606543. Work
+  (step+draw+collect) median 1.0 ms, max 12.1–15 ms; rAF p50 16.7 ms,
+  p95 17.0–17.1 ms; 4 full collections of 2.8–3.4 ms avg (max 3.5–4.1 ms);
+  ~76.8 MB allocated per run (Chromium 158 headless SwiftShader).
+
 - [x] **GG-020 — Native frame telemetry.**  
   `main.cpp` keeps a fixed 16384-sample POD ring written at the frame
   boundary (no jank allocation): rAF timestamp, frame/step/draw ms, GC heap,
@@ -163,6 +175,9 @@
   ~156 MB allocated, 5 collections of 3.1-3.6 ms avg (max 4.9-6.2 ms),
   p50/p95 16.7 ms, slowest frame 33.4 ms, 3-4 frames > 16.9 ms per run.
   Raw samples in `target/bench-*.json` (regenerate with `node bench.mjs ... 3`).
+  Caveat (found with GG-020 telemetry, fixed in 98f6dab): this baseline ran
+  with raylib's `SetTargetFPS` busy-wait inside `EndDrawing`, and its
+  autopilot lived in JS. GG-022 below supersedes these numbers.
 
 
 - [x] **GG-001 — Choose the game concept and name.**  

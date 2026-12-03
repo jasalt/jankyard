@@ -1,5 +1,5 @@
-// Deterministic 30-second GC baseline: autopilot input, rAF frame intervals,
-// heap/collection counters. Usage: node bench.mjs /path/to/chromium [runs]
+// Deterministic GC baseline over a jank attract run (default 1800 frames,
+// i.e. 30 s at 60 Hz). Usage: [SEED=n FRAMES=n] node bench.mjs /path/to/chromium [runs]
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const runs = Number(process.argv[3] || 3);
-const seconds = Number(process.env.SECONDS || 30);
+const frames = Number(process.env.FRAMES || 1800);
+const seed = Number(process.env.SEED || 20261203);
 const browser = process.argv[2] || 'chromium';
 const results = [];
 for (let run = 0; run < runs; run++) {
@@ -39,53 +40,36 @@ for (let run = 0; run < runs; run++) {
       send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
     await send('Runtime.enable');
     await until(`typeof Module._jank_gg_debug === 'function' && Module.ctx`, 'boot');
-    await key('Enter', 'Enter', 13, 'keyDown'); await sleep(120); await key('Enter', 'Enter', 13, 'keyUp');
-    await until(`Module._jank_gg_debug(0) === 1`, 'playing');
-    // Deterministic autopilot: a left-stick circle and a rotating aim point.
-    // Both derive from the frame counter, so every run sees the same input.
-    await runJs(`window.__b = {dts: [], last: 0, start: performance.now()};
-      (function loop(t) {
-        const b = window.__b;
-        if (b.last) b.dts.push(t - b.last);
-        b.last = t;
-        const f = Module._jank_gg_debug(8);
-        const px = Module._jank_gg_debug(2), py = Module._jank_gg_debug(3);
-        const a = f / 20;
-        Module.ggTouches = [
-          [px + 80 * Math.cos(f / 45), py + 80 * Math.sin(f / 45)],
-          [px + 220 * Math.cos(a), py + 220 * Math.sin(a)]];
-        if (Module._jank_gg_debug(0) === 3) {
-          Module.ggTouches = [];
-          window.__restart = true;
-        }
-        requestAnimationFrame(loop);
-      })(performance.now());`);
-    const t0 = Date.now();
-    while (Date.now() - t0 < seconds * 1000) {
-      if (await runJs('window.__restart')) {
-        await runJs('window.__restart = false');
-        await key('Enter', 'Enter', 13, 'keyDown'); await sleep(120); await key('Enter', 'Enter', 13, 'keyUp');
-      }
-      await sleep(250);
-    }
-    const dts = await runJs('window.__b.dts.slice(2)');
-    const stats = await runJs('Module.UTF8ToString(Number(Module._jank_gc_stats()))');
-    const allocated = await runJs('Number(Module._jank_gc_allocated())');
-    const checksum = await runJs('Module.UTF8ToString(Number(Module._jank_gg_checksum()))');
+    // GG-022 attract mode: input is computed in jank from model + tick, so the
+    // run replays identically on every collector build. The ring covers
+    // exactly the run frames.
+    await runJs(`Module._jank_gg_start_attract(${seed}, ${frames})`);
+    await until('Module._jank_gg_debug(10) > 0', 'attract started');
+    for (let n = 0; n < frames * 4 && await runJs('Module._jank_gg_debug(10)') !== 0; n++) await sleep(50);
+    const t = JSON.parse(await runJs(`(p => { const s = Module.UTF8ToString(Number(p)); Module._free(p); return s; })(Module._jank_gg_telemetry_json())`));
+    const raf = t.samples.map(s => s[0]);
+    const dts = raf.slice(1).map((x, i) => x - raf[i]);
+    const work = t.samples.map(s => s[3]);
+    const allocated = t.samples.at(-1)[11] - t.samples[0][11];
+    const { checksum, gcs, gc_ms, gc_max_ms } = t;
+    const stats = `gcs=${gcs} avg_ms=${(gc_ms / Math.max(1, gcs)).toFixed(2)} max_ms=${gc_max_ms.toFixed(2)} heap=${t.samples.at(-1)[1]}`;
     const sorted = [...dts].sort((a, b) => a - b);
     const q = p => sorted[Math.floor(sorted.length * p)];
     const result = {
-      run, frames: dts.length, allocated_bytes: allocated, checksum,
+      run, frames: t.samples.length, allocated_bytes: allocated, checksum,
+      work_p50: [...work].sort((a, b) => a - b)[work.length >> 1], work_max: Math.max(...work),
       p50: q(0.5), p95: q(0.95), max: sorted[sorted.length - 1],
       over16: dts.filter(x => x > 16.9).length, over33: dts.filter(x => x > 33.4).length,
       stats
     };
     results.push(result);
     console.log(JSON.stringify(result));
-    await writeFile(`${here}/target/bench-${run}.json`, JSON.stringify({ result, dts }, null, 2));
+    await writeFile(`${here}/target/bench-${run}.json`, JSON.stringify({ result, telemetry: t }));
   } finally {
     ws?.close(); chrome.kill(); await sleep(300);
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
-console.log(`browser=${browser} seconds=${seconds} runs=${runs}`);
+const sums = new Set(results.map(r => r.checksum));
+console.log(`browser=${browser} seed=${seed} frames=${frames} runs=${runs} checksums=${[...sums].join(',')}`);
+if (sums.size !== 1) { console.error('FAIL: attract checksum differs between runs'); process.exitCode = 1; }

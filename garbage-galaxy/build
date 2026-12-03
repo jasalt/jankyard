@@ -120,7 +120,7 @@ cp "$nsdir"/*.jank "$t/src/org/jank_lang/garbage_galaxy/"
 # copies, so emit fresh each run; the four generated .cpp files always
 # recompile, which keeps dependency edits (web <- model) correct.
 rm -rf "$t/emit"
-for ns in model simulation render web; do
+for ns in model simulation attract render web; do
   "$JANK" -I "$rl" "${rg[@]}" --target-dir "$t/emit" --module-path "$t/src" --output-target cpp \
     compile-module "org.jank-lang.garbage-galaxy.$ns"
   em++ "${jf[@]}" -I"$rl" "${rg[@]}" -c "$(find "$t/emit" -name "$ns.cpp" | head -1)" -o "$t/app_$ns.o"
@@ -140,7 +140,7 @@ fi
 
 em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" "${link[@]}" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
   -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB "${pack[@]}" \
-  -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_gg_debug,_jank_gg_checksum,_jank_gg_force_gc,_jank_gg_reset_telemetry,_jank_gg_sample_count,_jank_gg_sample,_jank_gg_telemetry_json,_free \
+  -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_gg_debug,_jank_gg_checksum,_jank_gg_force_gc,_jank_gg_reset_telemetry,_jank_gg_sample_count,_jank_gg_sample,_jank_gg_telemetry_json,_jank_gg_start_attract,_free \
   -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
   --shell-file shell.html -o "$out"
 echo "$out: lowered=$([[ $MEMORY == lowered ]] && echo yes || echo no) collector=between-frame"
