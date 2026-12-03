@@ -1,0 +1,19 @@
+(ns repro
+  (:include "gc/gc.h"))
+
+(defn thrower [n] (throw (ex-info "boom" {:n n})))
+;; Overwrite stale stack slots below the handler before collecting.
+(defn deep [d] (if (zero? d) 0 (+ 1 (deep (dec d)))))
+
+;; The thrown map is referenced only by the in-flight C++ exception object.
+(defn caught-then-collect [n]
+  (try
+    (thrower n)
+    (catch cpp/jank.runtime.object_ref e
+      (deep 2000)
+      (dotimes [_ 4] (cpp/GC_gcollect))
+      (dotimes [i 200000] (vector i i))
+      (:n (ex-data e)))))
+
+(defn -main [& _]
+  (println "expected 0..9:" (mapv caught-then-collect (range 10))))

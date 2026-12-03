@@ -87,6 +87,7 @@ New issues (no existing issue matches):
 | [`2026-12-02-jank-member-template-default-args`](2026-12-02-jank-member-template-default-args/) | A member function template called with explicit template arguments ignores its default arguments | not yet |
 | [`2026-12-02-jank-vector-of-native-locals`](2026-12-02-jank-vector-of-native-locals/) | Native locals bound with `(cpp/cast cpp/int 0)` and written through a pointer keep their initial value in a vector literal | not yet |
 | [`2026-12-02-jank-aot-var-metadata-size`](2026-12-02-jank-aot-var-metadata-size/) | AOT: realized Var metadata keeps reader `:jank/source` maps on every nested form, doubling clojure.core's reachable heap | not yet |
+| [`2026-12-03-jank-thrown-value-gc-root`](2026-12-03-jank-thrown-value-gc-root/) | A caught value can be collected while its handler is still using it: C++ exception storage is not a GC root | not yet |
 
 A comment on an existing issue, with its reproduction:
 

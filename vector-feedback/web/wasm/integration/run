@@ -20,16 +20,16 @@ constant = one(r'new \(&rooted::(\w+)\) auto\(_jank_int\(5000000042\)\);')
 print('#include <jank/prelude.hpp>')
 print(f'namespace rooted {{extern jank::runtime::obj::integer_ref {constant};}}')
 print(f'#define MODULE_CONSTANT rooted::{constant}')
-for macro, name in [('KEEP_LIVE','keep_live'), ('MODULE_VALUE','module_value'), ('NESTED_VALUE','nested_value')]:
+for macro, name in [('KEEP_LIVE','keep_live'), ('MODULE_VALUE','module_value'), ('NESTED_VALUE','nested_value'), ('CATCH_VALUE','catch_value'), ('FINALLY_IN_FLIGHT','finally_in_flight')]:
     fn = one(r'extern "C" jank::runtime::object_ref (rooted\$'+name+r'_\d+_\d+)\(')
     print(f'#define {macro} {fn}')
-print('using R=jank::runtime::object_ref; extern "C" R KEEP_LIVE(R,R); extern "C" R MODULE_VALUE(R); extern "C" R NESTED_VALUE(R);')
+print('using R=jank::runtime::object_ref; extern "C" R KEEP_LIVE(R,R); extern "C" R MODULE_VALUE(R); extern "C" R NESTED_VALUE(R); extern "C" R CATCH_VALUE(R); extern "C" R FINALLY_IN_FLIGHT(R);')
 PY
 src="$JANK_SRC/compiler+runtime/src/cpp/jank"
 flags=(-m64 -fexceptions -DNDEBUG -flto -O2 -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination -std=c++20 -DIMMER_HAS_LIBGC=1 -DIMMER_TAGGED_NODE=0 -I"$INC" -I. -Wno-return-type-c-linkage)
 build_probe() {
-em++ "${flags[@]}" -I"$here" "$1" "$src"/{codegen/api,runtime/object,runtime/obj/{number,nil}}.cpp \
-  "$GC_SRC/gc_badalc.cc" "$here/driver.cpp" "$GC_LIB" -sENVIRONMENT=node -o "$2"
+em++ "${flags[@]}" -I"$here" "$1" "$src"/{codegen/api,runtime/object,runtime/obj/{number,nil},util/scope_exit}.cpp "$src"/../jtl/string_builder.cpp \
+  "$GC_SRC/gc_badalc.cc" "$here/driver.cpp" "${@:3}" "$GC_LIB" -sENVIRONMENT=node -o "$2"
 }
 build_probe "$cpp" integrated.cjs
 node integrated.cjs
@@ -63,4 +63,14 @@ for path in nested-return nested-throw; do
   node integrated.cjs "$path" >negative.log 2>&1 || status=$?
   test "$status" = 1 && grep -Fx 'nested live check: finalized=6' negative.log || exit 1
   node scoped.cjs "$path"
+done
+# A Jank value referenced only by an in-flight C++ exception: negative, then
+# with libc++abi's exception storage registered as a root for its lifetime.
+build_probe "$cpp" exroots.cjs "$here/exception-roots.cpp" -DEXCEPTION_ROOTS \
+  -Wl,--wrap=__cxa_allocate_exception,--wrap=__cxa_free_exception
+for path in catch-value finally-in-flight; do
+  status=0
+  node integrated.cjs "$path" >negative.log 2>&1 || status=$?
+  test "$status" = 1 && grep -Fx 'thrown live check: finalized=6' negative.log || exit 1
+  node exroots.cjs "$path"
 done

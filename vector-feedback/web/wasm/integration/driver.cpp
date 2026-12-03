@@ -3,6 +3,9 @@
 #include "stack-root.hpp"
 #include <cstdio>
 #include <cstring>
+#ifdef EXCEPTION_ROOTS
+extern "C" int exception_roots_live();
+#endif
 
 namespace rt = jank::runtime;
 static rt::object_ref slot{_jank_null{}};
@@ -75,8 +78,38 @@ __attribute__((noinline)) static bool call_nested() {
     return throw_next && finalized == 4;
   }
 }
+// A heap Jank value whose only reference is the C++ exception object, which
+// Emscripten's libc++abi allocates with malloc: not a BDWGC root.
+__attribute__((noinline)) void throw_heap() {
+  auto value = _jank_int(5000000031LL);
+  watch(value, 2);
+  throw rt::object_ref{ value };
+}
+__attribute__((noinline)) void collect_now() { collect(); }
+__attribute__((noinline)) static bool call_thrown(bool in_catch) {
+  rt::object_ref const none{_jank_null{}};
+  rt::object_ref v{_jank_null{}};
+  try { v = in_catch ? CATCH_VALUE(none) : FINALLY_IN_FLIGHT(none); }
+  catch (rt::object_ref const &e) { if (in_catch) return false; v = e; }
+  return finalized == 4 && // checked before dereferencing
+    static_cast<rt::obj::integer *>(rt::detail::as_pointer(v.raw()))->data == 5000000031LL;
+}
 int main(int argc, char **argv) {
   GC_INIT(); GC_set_finalize_on_demand(1);
+  if (argc > 1 && (!std::strcmp(argv[1], "catch-value") || !std::strcmp(argv[1], "finally-in-flight"))) {
+    watch(_jank_int(5000000000LL), 4);
+    if (!call_thrown(!std::strcmp(argv[1], "catch-value"))) {
+      std::fprintf(stderr, "thrown live check: finalized=%u\n", finalized);
+      return 1;
+    }
+#ifdef EXCEPTION_ROOTS
+    if (exception_roots_live() != 0) { std::fprintf(stderr, "exception root leaked\n"); return 1; }
+#endif
+    collect();
+    if (finalized != 6) { std::fprintf(stderr, "thrown release: finalized=%u\n", finalized); return 1; }
+    std::printf("%s: thrown value survived collection in handler; finalized after catch\n", argv[1]);
+    return 0;
+  }
   if (argc > 1 && std::strncmp(argv[1], "nested-", 7) == 0) {
     throw_next = std::strcmp(argv[1], "nested-throw") == 0;
     watch(_jank_int(5000000000LL), 4);

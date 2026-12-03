@@ -50,3 +50,14 @@ An earlier version kept the slot observable until scope exit but did **not** zer
 | scoped, throw | `4`; sentinel caught outside generated arity | `6` |
 
 Release after unwind is an observed finalization result, not a proof about all exception payloads, engines or optimization settings. See the [collector summary](../collector/README.md#can-generated-code-protect-a-value-during-a-call).
+
+## Thrown values
+
+`catch-value` and `finally-in-flight` are emitted from `rooted.jank`. Native code throws a watched heap integer as an `object_ref`; the handler (or `finally` before rethrow) collects. The C++ runtime copies the thrown value into an exception object allocated with `malloc`. BDWGC does not scan that, and `catch (oref &e)` binds to it directly.
+
+| Build | During collection in handler | After catch |
+|---|---|---|
+| unchanged, `-fexceptions` / `-fwasm-exceptions` | `6`: thrown value finalized (expected failure, no dereference) | not tested |
+| [`exception-roots.cpp`](exception-roots.cpp), linked with `--wrap=__cxa_allocate_exception,--wrap=__cxa_free_exception` | `4`; value intact | `6`; no root left registered |
+
+`./run` checks the `-fexceptions` rows. The `-fwasm-exceptions` rows were run by hand with the same sources. The same gap reproduces on desktop jank: see the [upstream draft](../../../../docs/upstream-issues/2026-12-03-jank-thrown-value-gc-root/), which includes an `LD_PRELOAD` workaround. The wrap is a single-threaded probe with 64 fixed slots, not a production root table.
