@@ -24,7 +24,9 @@
 (defn init! []
   (minimize-var-meta!)
   (cpp/InitWindow m/screen-width m/screen-height "garbage galaxy")
-  (cpp/SetTargetFPS 60)
+  ;; No SetTargetFPS: on the web requestAnimationFrame already paces frames,
+  ;; and raylib's frame limiter busy-waits inside EndDrawing, which would
+  ;; show up as ~16 ms of fake render time in the telemetry.
   (cpp/SetExitKey 0))
 
 (defn- axis [neg pos] (- (if pos 1 0) (if neg 1 0)))
