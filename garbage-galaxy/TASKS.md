@@ -20,16 +20,6 @@
 
 ## Next — observatory and collector fleet
 
-- [ ] **GG-020 — Add native frame telemetry.**  
-  Implement bounded native sample storage and a telemetry snapshot export with
-  no per-frame Jank telemetry allocation. Include simulation, render, rAF,
-  heap, free bytes, total allocation and `gc_no`.
-
-- [ ] **GG-021 — Build the heap skyline and frame graph.**  
-  Drive both from real samples. Label full collections, stopped phases and
-  complete slices distinctly. Acceptance: a known forced collection appears at
-  the correct frame with the measured duration.
-
 - [ ] **GG-022 — Add deterministic attract mode and JSON export.**  
   Implement seeded autopilot input, fixed-duration runs and raw-sample download.
   Export commit, browser, collector mode, memory mode, seed and final checksum.
@@ -119,6 +109,25 @@
   spilling. Preserve the default build unless the result is a clear improvement.
 
 ## Done
+
+- [x] **GG-020 — Native frame telemetry.**  
+  `main.cpp` keeps a fixed 16384-sample POD ring written at the frame
+  boundary (no jank allocation): rAF timestamp, frame/step/draw ms, GC heap,
+  free bytes, wasm memory, total allocation, `gc_no`, event kind/duration,
+  entities and score. `jank_gg_sample(i, field)` reads it;
+  `jank_gg_telemetry_json()` builds JSON only on demand. The checksum at frame
+  600 is unchanged (3791396932), so the step/draw split did not alter the
+  simulation.
+
+- [x] **GG-021 — Heap skyline and frame graph.**  
+  Native `gg_draw_telemetry` reads the ring directly (Tab toggles). The
+  skyline shows used bytes (heap minus free); the frame graph shows the rAF
+  interval with step+draw+collect work overlaid. FULL, STOP and SLICE events
+  get distinct colors and labels. `test.mjs` forces a collection, checks that
+  it lands at the returned sample index as a FULL event with a measured
+  duration (2.2–4.6 ms) and that `gc_no` goes up by one. Passes keyboard and
+  touch runs (Chromium 158 headless, 2 runs each); also checked by eye in
+  headed agent-browser.
 
 - [x] **GG-010 — Bootstrap the full-runtime AOT project.**  
   `build` adapts the flappy-bird recipe (same pins and `jank-wasm.patch`),

@@ -27,6 +27,80 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
           { DrawText(text, x, y, size, gg_color(argb)); }
           void gg_textf(int score, int x, int y, int size, unsigned argb)
           { DrawText(TextFormat(\"SCORE %06i\", score), x, y, size, gg_color(argb)); }
+          extern \"C\" double jank_gg_sample(int i, int field);
+          extern \"C\" int jank_gg_sample_count();
+          /* Heap skyline + frame graph, drawn natively from the telemetry
+           * ring so the observatory adds no jank allocation per frame.
+           * Event kinds: 1 full collection, 2 stopped phase, 3 complete
+           * slice; each gets its own color and label. */
+          void gg_draw_telemetry(int x0, int y0, int w, int h)
+          {
+            int const n = jank_gg_sample_count();
+            int const cols = w / 2;
+            int const first = n > cols ? n - cols : 0;
+            /* Scale the skyline to peak used bytes in the window: the heap is
+             * mostly free between collections, and scaling to heap size would
+             * flatten the live-data curve into a line. */
+            double peak = 1;
+            for (int i = first; i < n; ++i)
+            {
+              double const used = jank_gg_sample(i, 0) - jank_gg_sample(i, 1);
+              if (used > peak) peak = used;
+            }
+            peak *= 1.15;
+            int const sky_h = h * 3 / 5, graph_y = y0 + sky_h + 6, graph_h = h - sky_h - 6;
+            Color const c_full{ 255, 43, 214, 255 }, c_stop{ 255, 140, 40, 255 }, c_slice{ 120, 255, 140, 255 };
+            DrawRectangle(x0 - 6, y0 - 22, w + 12, h + 28, Color{ 8, 4, 18, 210 });
+            DrawRectangleLines(x0 - 6, y0 - 22, w + 12, h + 28, Color{ 0, 240, 240, 90 });
+            double const last_heap = n ? jank_gg_sample(n - 1, 0) : 0;
+            double const last_free = n ? jank_gg_sample(n - 1, 1) : 0;
+            DrawText(TextFormat(\"USED %.1f / HEAP %.1f MB  GC #%d  [TAB]\",
+                                (last_heap - last_free) / 1048576.0, last_heap / 1048576.0,
+                                n ? (int)jank_gg_sample(n - 1, 5) : 0),
+                     x0, y0 - 18, 10, Color{ 156, 240, 240, 255 });
+            DrawRectangle(x0, y0, w, sky_h, Color{ 20, 10, 40, 255 });
+            int const budget_y = graph_y + graph_h - graph_h / 2;
+            for (int i = first; i < n; ++i)
+            {
+              int const x = x0 + (i - first) * 2;
+              double const used = jank_gg_sample(i, 0) - jank_gg_sample(i, 1);
+              int const used_px = (int)(sky_h * used / peak);
+              DrawRectangle(x, y0 + sky_h - used_px, 2, used_px, Color{ 0, 200, 220, 220 });
+              /* Outer bar: rAF interval (what the player sees). Inner bar:
+               * measured step + draw + collect work on the main thread. */
+              double const interval = i > 0 ? jank_gg_sample(i, 12) - jank_gg_sample(i - 1, 12) : 0;
+              double const work = jank_gg_sample(i, 2);
+              int const ib = (int)(graph_h * (interval > 33.4 ? 33.4 : interval) / 33.4);
+              int const wb = (int)(graph_h * (work > 33.4 ? 33.4 : work) / 33.4);
+              DrawRectangle(x, graph_y + graph_h - ib, 2, ib,
+                            interval > 16.9 ? Color{ 255, 43, 214, 255 } : Color{ 60, 40, 110, 255 });
+              DrawRectangle(x, graph_y + graph_h - wb, 2, wb, Color{ 255, 217, 79, 230 });
+            }
+            DrawLine(x0, budget_y, x0 + w, budget_y, Color{ 0, 240, 240, 110 });
+            DrawText(\"16.7ms\", x0 + w - 34, budget_y - 10, 10, Color{ 0, 240, 240, 160 });
+            /* Events last, so labels are never painted over by later columns.
+             * Kinds are distinct: FULL collection, STOPped phase, complete SLICE. */
+            int label_x = -1000;
+            for (int i = n - 1; i >= first; --i)
+            {
+              int const kind = (int)jank_gg_sample(i, 6);
+              if (!kind) continue;
+              int const x = x0 + (i - first) * 2;
+              Color const c = kind == 1 ? c_full : kind == 2 ? c_stop : c_slice;
+              char const *what = kind == 1 ? \"FULL\" : kind == 2 ? \"STOP\" : \"SLICE\";
+              DrawLine(x, y0, x, graph_y + graph_h, c);
+              DrawLine(x + 1, y0, x + 1, graph_y + graph_h, c);
+              char const *label = TextFormat(\"%s %.1fms\", what, jank_gg_sample(i, 7));
+              int const lw = MeasureText(label, 10);
+              int const lx = x + 4 + lw < x0 + w ? x + 4 : x - 4 - lw;
+              if (label_x - lx > lw + 6 || label_x < 0)
+              {
+                DrawRectangle(lx - 2, y0 + 2, lw + 4, 12, Color{ 8, 4, 18, 220 });
+                DrawText(label, lx, y0 + 3, 10, c);
+                label_x = lx;
+              }
+            }
+          }
           void gg_triangle(int ax, int ay, int bx, int by, int cx, int cy, unsigned argb)
           { DrawTriangle(Vector2{(float)ax, (float)ay},
                          Vector2{(float)bx, (float)by},
@@ -75,6 +149,11 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
     (cpp/gg_rect (- 940 (* i 26)) 20 18 18
                  (if (< i (- 3 (:deaths s))) magenta dim)))
   (cpp/gg_text "GATEKEEPER · full GC between frames" 20 508 14 dim))
+
+(defn draw-telemetry!
+  "Observatory panel (Tab toggles): heap skyline above, frame times below."
+  []
+  (cpp/gg_draw_telemetry 560 404 380 96))
 
 (defn center-text! [text y size argb]
   (cpp/gg_text text
