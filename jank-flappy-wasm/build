@@ -129,6 +129,7 @@ elif [[ ${MAIN:-} == spill ]]; then
   # --spill-pointers (needs probes/binaryen-spill-pointers-wasm64.patch, via
   # EM_BINARYEN_ROOT) keeps live pointer locals on the scanned C stack.
   main=(-DSPILL_MAIN) out=spill-main.html
+  [[ -z ${INCREMENTAL:-} ]] || main+=(-DINCREMENTAL_GC)
   # --spill-pointers finds __stack_pointer by name; --strip-debug only after it.
   link+=(--profiling-funcs)
   [[ -n ${NOSPILL:-} ]] || link+=(-sBINARYEN_EXTRA_PASSES=--spill-pointers,-O2,--strip-debug) # NOSPILL=1: negative control

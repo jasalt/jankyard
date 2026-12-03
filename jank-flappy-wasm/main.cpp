@@ -246,6 +246,11 @@ int main(int argc, char const **argv)
   GC_add_roots(&__global_base, &__heap_base);
 #ifdef SPILL_MAIN
   GC_set_on_collection_event(on_gc);
+  #ifdef INCREMENTAL_GC
+    /* DEFAULT_VDB incremental: correct without write barriers because every
+     * heap page is considered dirty; cycles interleave with allocations. */
+    GC_enable_incremental();
+  #endif
 #else
   GC_disable();
 #endif

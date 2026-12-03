@@ -86,6 +86,23 @@ Limits that remain:
 - **Not thrown values.** `catch-value` and `finally-in-flight` still lost the value (`finalized=6`). With the exception-storage roots linked as well, `catch-value` passed, while `finally-in-flight` failed its release check (`finalized=4`), again over-retention.
 - **Every i64 local is a candidate**, including plain integers and doubles' bit patterns, so more spill stores than a pointer-precise compiler would emit.
 - **Collection only at allocations** and no incremental marking (BDWGC's `DEFAULT_VDB` has no write barrier on wasm).
+
+### Incremental marking: what works, what doesn't
+
+Two distinct incremental configurations of the same stock libgc (`GC_set_manual_vdb_allowed` is a runtime switch, no rebuild needed):
+
+| Config | Stress probe (n=500k, Node 24, lowered, spill build) | Game (Chromium 153) |
+|---|---|---|
+| stop-the-world (`bdwgc`) | 6.2–6.9 s, 55 cycles, max stopped pause 208–245 ms | passes; max 10–15 ms |
+| `auto` = `GC_enable_incremental()`, default VDB (every page dirty, so correct without barriers) | **4.8–5.1 s, 34 cycles, max stopped pause 1.9–2.1 ms** | 5/5 passes; **max stopped pause 2.3–2.9 ms**, 60 fps |
+| `manual` = `GC_set_manual_vdb_allowed(1)` + incremental (explicit dirty bits) | **hangs >900 s inside `jank_load_clojure_core`**, no further GC events after the first cycle | — |
+
+Why `manual` hangs: with explicit dirty bits, only `GC_dirty()`/`GC_end_stubborn_change()`/`GC_ptr_store_and_dirty()` (plus a few allocator-internal paths) mark pages for re-scanning. Jank's C++ runtime — immer containers, `make_box`, transients, object constructors — stores pointers **without any barrier**, so during incremental marking live objects reachable only through freshly mutated pages get swept. The load then corrupts/spins. Raw-C control (`GC_malloc` linked list + atoms, 200k allocs) works in both modes, which is consistent: it holds roots on the stack and mutates nothing behind the marker.
+
+**The useful result:** default-VDB incremental (`INCREMENTAL=1 MAIN=spill ./build`) already cuts the worst *stopped* pause on the game from ~10–15 ms to ~2.5 ms, and is 20–30% faster on the allocation-heavy stress probe, at the cost of slightly slower startup (+50–90 ms) and a bit more heap growth. It needs no write barriers because every page is treated as dirty. Caveats:
+
+- The public `GC_set_on_collection_event` only brackets each cycle's *stopped* phase, so incremental slices between events are invisible to it. "Max stopped pause" is exactly what is measured; total GC wall time per cycle is not exposed. The 4.8 s vs 6.9 s total-runtime improvement is the honest whole-cycle signal.
+- True `MANUAL_VDB` (only actually-dirty pages rescanned) is the right next step for efficiency, but it **requires real write barriers** at every jank store. Candidate implementation: a Binaryen pass inserting a `GC_dirty` import after pointer stores, or C++-level barriers in immer/box code. Until that exists, `manual` mode is a proven-corrupt configuration.
 - **Patched toolchain.** Needs a rebuilt `wasm-opt`. Not offered upstream from here.
 
 ## Compatibility checks

@@ -3,6 +3,11 @@
 // modes: off   - collector disabled (control: heap grows)
 //        bdwgc - collector enabled, BDWGC collects on its own (no local scan)
 //        async - disabled, alloc-gc.cpp collects via Asyncify at allocation
+//        manual- GC_set_manual_vdb_allowed(1) + GC_enable_incremental(): incremental
+//                with explicit dirty bits. Correct only with write barriers in all
+//                stores; without them jank hangs during init (measured).
+//        auto  - GC_enable_incremental() with DEFAULT_VDB: every page counts as
+//                dirty, so marking is correct but rescans the whole heap
 #include <jank/c_api.h>
 #include <gc/gc.h>
 #include <emscripten.h>
@@ -34,7 +39,24 @@ int main(int argc, char const **argv) {
   GC_add_roots(&__global_base, &__heap_base);
   GC_set_on_collection_event(on_gc);
   bool const enabled = argc > 1 && !std::strcmp(argv[1], "bdwgc");
-  if (!enabled) GC_disable();
+  bool const manual = argc > 1 && !std::strcmp(argv[1], "manual");
+  bool const auto_inc = argc > 1 && !std::strcmp(argv[1], "auto");
+  if (!enabled && !manual && !auto_inc) GC_disable();
+  if (manual) {
+    /* Incremental with explicit dirty bits (MANUAL_VDB). BDWGC auto-dirties only
+     * GC_generic_malloc_many results and large objects; jank's C++ runtime
+     * (immer containers, boxes, transients) stores pointers without any
+     * GC_dirty/GC_END_STUBBORN_CHANGE call, so this corrupts. The START/END
+     * events wrap each cycle's stopped phase only, so per-slice pauses are not
+     * observable from the public API. */
+    GC_set_manual_vdb_allowed(1);
+    GC_enable_incremental();
+  }
+  if (auto_inc) {
+    /* Incremental with DEFAULT_VDB dirty bits: every heap page is rescanned,
+     * so correct without write barriers, at the cost of rescanning. */
+    GC_enable_incremental();
+  }
   if (argc > 1 && !std::strcmp(argv[1], "async")) {
     if (!alloc_gc_enable) { std::puts("async needs alloc-gc.cpp"); return 2; }
     alloc_gc_enable();

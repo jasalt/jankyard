@@ -107,6 +107,8 @@ Chromium 153, lowered memory, host load 0.3–1.8:
 
 The fps and slowest frame matched (60.2 fps, 16.8 ms). The spill build collects at any allocation, so it also covers a long single-frame computation, which the default can't. The costs are a bigger, slower-starting page, and pauses that land inside a frame. The 16.5 ms pause would take a whole frame by itself. Not shipped: it needs a patched toolchain, and it is conservative (see the probe's over-retention limits).
 
+**Incremental variant:** `MAIN=spill INCREMENTAL=1 ./build` adds `GC_enable_incremental()` (default dirty bits, so no write barriers needed). Interleaved A/B, Chromium 153: max stopped pause drops from 10–15 ms to **2.3–2.9 ms**, still 60 fps, at +50–90 ms startup and slightly more heap growth. On the stress probe it's also 20–30% faster overall (4.8–5.1 s vs 6.2–6.9 s). The explicit-dirty-bit mode (`GC_set_manual_vdb_allowed(1)`) is **not usable** without write barriers: it hangs jank during core load because jank's C++ runtime mutates pointers behind the incremental marker. See the [probe details](probes/#incremental-marking-what-works-what-doesnt).
+
 ## Measured (Chromium 153, headless SwiftShader, this machine)
 
 | | value |
