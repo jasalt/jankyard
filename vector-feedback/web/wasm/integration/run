@@ -27,11 +27,31 @@ print('using R=jank::runtime::object_ref; extern "C" R KEEP_LIVE(R,R); extern "C
 PY
 src="$JANK_SRC/compiler+runtime/src/cpp/jank"
 flags=(-m64 -DNDEBUG -flto -O2 -fvisibility=hidden -fwhole-program-vtables -fvirtual-function-elimination -std=c++20 -DIMMER_HAS_LIBGC=1 -DIMMER_TAGGED_NODE=0 -I"$INC" -I. -Wno-return-type-c-linkage)
-em++ "${flags[@]}" "$cpp" "$src"/{codegen/api,runtime/object,runtime/obj/{number,nil}}.cpp \
-  "$GC_SRC/gc_badalc.cc" "$here/driver.cpp" "$GC_LIB" -sENVIRONMENT=node -o integrated.cjs
+build_probe() {
+em++ "${flags[@]}" -I"$here" "$1" "$src"/{codegen/api,runtime/object,runtime/obj/{number,nil}}.cpp \
+  "$GC_SRC/gc_badalc.cc" "$here/driver.cpp" "$GC_LIB" -sENVIRONMENT=node -o "$2"
+}
+build_probe "$cpp" integrated.cjs
 node integrated.cjs
 for case in omit-module:5 omit-slot:6; do
   status=0
   node integrated.cjs "${case%:*}" >negative.log 2>&1 || status=$?
   test "$status" = 1 && grep -Fx "live check: finalized=${case#*:} safepoints=1" negative.log || exit 1
 done
+
+# Prototype a codegen change in the scratch output only. Match exactly the
+# safepoint in the generated witness, rather than editing the upstream compiler.
+python3 - "$cpp" <<'PY'
+import pathlib, sys
+s = pathlib.Path(sys.argv[1]).read_text()
+call = '\nforce_collection();'
+assert s.count(call) == 1
+pathlib.Path('scoped.cpp').write_text('#include "stack-root.hpp"\n' +
+    s.replace(call, '\nstack_root arg_root(x.raw());' + call))
+PY
+build_probe scoped.cpp scoped.cjs
+node scoped.cjs omit-slot
+status=0
+node scoped.cjs native-unrooted >negative.log 2>&1 || status=$?
+test "$status" = 1 && grep -Fx 'live check: finalized=12 safepoints=1' negative.log || exit 1
+node scoped.cjs native-root

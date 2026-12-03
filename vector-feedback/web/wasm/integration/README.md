@@ -23,4 +23,18 @@ export GC_LIB=/path/to/wasm64-build/libgc.a EM_CACHE=/path/to/writable/emcache
 
 The script emits C++ from source, resolves compiler-generated names, compiles selected runtime source files for wasm64 and links with whole-program optimization to discard unused virtual methods. It checks both the success and the precise expected negative results; generated artifacts stay in the printed scratch directory.
 
-**Boundary:** this calls the generated arities directly. It does **not** call `jank_load_rooted`, initialize `clojure.core`, bind Vars, or run the feedback application. The emitter already emits `GC_add_roots` in its normal loader; this experiment tests one actual module global, not the layout of all emitted root ranges. The next compiler-side experiment is to emit scoped root slots for values live across allocation/calls, then run `keep-live` without the caller providing its root. Full namespace loading is a separate runtime milestone.
+**Boundary:** this calls the generated arities directly. It does **not** call `jank_load_rooted`, initialize `clojure.core`, bind Vars, or run the feedback application. The emitter already emits `GC_add_roots` in its normal loader; this experiment tests one actual module global, not the layout of all emitted root ranges. Full namespace loading is a separate runtime milestone.
+
+## Can the generated frame own its roots?
+
+`./run` now also builds a second executable. In a scratch copy of the emitted `keep-live`, it inserts `stack_root arg_root(x.raw())` before the native call. This models one codegen change; it is **not** a liveness analysis or a patch to the upstream compiler. [`stack-root.hpp`](stack-root.hpp) takes the slot's address and uses compiler barriers so `-O2 -flto` materializes the tagged word on the linear-memory C stack that BDWGC already scans. No Asyncify, explicit range registration for the stack slot, or caller root is needed. The module constant still has its own registered root.
+
+| Scoped build, caller slot unregistered | While the native callee collects | After return and release |
+|---|---|---|
+| Generated frame roots argument | only unreachable control finalized (`4`); argument identity/value intact | `7` |
+| Native callee also allocates and uses a separate integer, no native root | control **and still-live native integer** finalized (`12`); abort test before dereference | not tested |
+| Both frames root their respective values | only control finalized (`4`); both values intact | `15` (all four objects) |
+
+An earlier version kept the slot observable until scope exit but did **not** zero it. The release control then reported `5`, not `7`: the argument survived longer than intended in this optimized build. Clearing the slot on exit and keeping that store observable restored release in the probe. This does not guarantee prompt collection in a conservative heap.
+
+**Limit:** spilling live arguments in emitted Jank is useful at declared safepoints but cannot protect independent temporaries in runtime/interop C++. Before collecting inside arbitrary calls, either instrument/audit those callees too or exclude collection there. These are forced collections in a single-threaded Node witness, not a game pause benchmark or an engine-managed Jank heap.
