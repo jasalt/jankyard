@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Build a private Binaryen with the wasm64 --spill-pointers patch under
+# target/binaryen and print the EM_BINARYEN_ROOT to use for
+# COLLECTOR=stopwatch|phaser ./build. Only wasm-opt is rebuilt; the other
+# tools are symlinked from the stock Binaryen Emscripten is configured with.
+set -euo pipefail
+cd "$(dirname "$0")"
+patch=$PWD/../jank-flappy-wasm/probes/binaryen-spill-pointers-wasm64.patch
+b=$PWD/target/binaryen
+stock=$(em-config BINARYEN_ROOT)
+mkdir -p "$b"
+if [[ ! -d $b/src ]]; then
+  git clone --filter=blob:none https://github.com/WebAssembly/binaryen "$b/src"
+  git -C "$b/src" checkout -q "${BINARYEN_REV:-ec93a4a}"
+  git -C "$b/src" submodule update --init --depth 1 third_party/FP16 third_party/googletest
+fi
+# Apply once; a reverse-check succeeding means it is already applied.
+if ! git -C "$b/src" apply --reverse --check "$patch" 2>/dev/null; then
+  git -C "$b/src" apply "$patch"
+fi
+cmake -G Ninja -S "$b/src" -B "$b/build" -DBUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release >/dev/null
+ninja -C "$b/build" wasm-opt
+mkdir -p "$b/root/bin"
+for f in "$stock"/bin/*; do ln -sf "$f" "$b/root/bin/"; done
+ln -sf "$b/build/bin/wasm-opt" "$b/root/bin/wasm-opt"
+echo "export EM_BINARYEN_ROOT=$b/root"

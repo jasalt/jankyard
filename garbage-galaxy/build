@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
 # Garbage Galaxy: jank AOT game namespaces + static jank runtime + raylib/raygui
 # from the jank commons jars -> one offline self-contained index.html.
-# Adapted from ../jank-flappy-wasm/build (same pins, same wasm patch); the only
-# collector is the ordinary between-frame one, so no EM_BINARYEN_ROOT is needed.
+# Adapted from ../jank-flappy-wasm/build (same pins, same wasm patch).
+#
+# COLLECTOR selects the link-time collector ship; the game namespaces and
+# runtime objects are identical for all of them:
+#   gatekeeper (default) -> index.html      full GC between frames, stock toolchain
+#   stopwatch            -> stopwatch.html  spill-pointers, stop-the-world anywhere
+#   phaser               -> phaser.html     spill-pointers + default-VDB incremental
+# Spill ships need EM_BINARYEN_ROOT pointing at a Binaryen with
+# ../jank-flappy-wasm/probes/binaryen-spill-pointers-wasm64.patch applied
+# (./build-binaryen builds one under target/binaryen). The default does not.
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${JANK:=jank}" "${JANK_SRC:?jank checkout}" "${INC:?jank include dir}" "${GC_SRC:?patched BDWGC}" "${GC_LIB:?wasm64 libgc.a}"
 MEMORY=${MEMORY:-lowered}
+COLLECTOR=${COLLECTOR:-gatekeeper}
+case $COLLECTOR in
+  gatekeeper) ;;
+  stopwatch|phaser)
+    [[ -x ${EM_BINARYEN_ROOT:-}/bin/wasm-opt ]] || {
+      echo "COLLECTOR=$COLLECTOR needs EM_BINARYEN_ROOT with the spill-pointers patch (see ./build-binaryen)" >&2; exit 2; } ;;
+  *) echo 'COLLECTOR must be gatekeeper, stopwatch or phaser' >&2; exit 2 ;;
+esac
 case $MEMORY in
   native64|lowered) ;;
   *) echo 'MEMORY must be native64 or lowered' >&2; exit 2 ;;
@@ -126,21 +142,33 @@ for ns in model simulation attract render web; do
   em++ "${jf[@]}" -I"$rl" "${rg[@]}" -c "$(find "$t/emit" -name "$ns.cpp" | head -1)" -o "$t/app_$ns.o"
 done
 
-link=()
+link=() main=(-DGG_MEMORY=\"$MEMORY\")
 pack=(-sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0)
-out=index.html
+case $COLLECTOR in
+  gatekeeper) out=index.html ;;
+  stopwatch) out=stopwatch.html main+=(-DGG_STOPWATCH) ;;
+  phaser) out=phaser.html main+=(-DGG_PHASER) ;;
+esac
+if [[ $COLLECTOR != gatekeeper ]]; then
+  # --spill-pointers finds __stack_pointer by name, so keep function names
+  # until it has run; --strip-debug drops them afterwards.
+  link+=(--profiling-funcs -sBINARYEN_EXTRA_PASSES=--spill-pointers,-O2,--strip-debug)
+fi
 if [[ $MEMORY == lowered ]]; then
   # Keep the C++ ABI (including 8-byte orefs); lower memory accesses at link time.
   link+=(-sMEMORY64=2)
 else
-  out="index-native64.html"
+  out="${out%.html}-native64.html"
 fi
-[[ $t/app_main.o -nt main.cpp ]] || \
-  em++ "${jf[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -I"$rl" -c main.cpp -o "$t/app_main.o"
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+git diff --quiet HEAD -- . 2>/dev/null || commit+=-dirty
+main+=(-DGG_COMMIT=\"$commit\" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD})
+# main.cpp is tiny: always rebuild, so collector/commit flags never go stale.
+em++ "${jf[@]}" "${main[@]}" -I"$rl" -c main.cpp -o "$t/app_main.o"
 
 em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" "${link[@]}" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
   -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB "${pack[@]}" \
   -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_gg_debug,_jank_gg_checksum,_jank_gg_force_gc,_jank_gg_reset_telemetry,_jank_gg_sample_count,_jank_gg_sample,_jank_gg_telemetry_json,_jank_gg_start_attract,_free \
   -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
   --shell-file shell.html -o "$out"
-echo "$out: lowered=$([[ $MEMORY == lowered ]] && echo yes || echo no) collector=between-frame"
+echo "$out: memory=$MEMORY collector=$COLLECTOR commit=$commit size=$(stat -c %s "$out")"

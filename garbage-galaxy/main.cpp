@@ -41,6 +41,34 @@ namespace jank::util { void print_current_exception(); }
   #define GC_THRESHOLD (16u << 20)
 #endif
 
+/* Collector ships (link-time, never an in-game switch; see ARCHITECTURE.md):
+ *   GG_GATEKEEPER  default: GC disabled while jank runs, full collection at
+ *                  the frame boundary once GC_THRESHOLD bytes were allocated.
+ *   GG_STOPWATCH   needs Binaryen --spill-pointers: BDWGC collects whenever it
+ *                  decides to, also inside step!/draw!, stop-the-world.
+ *   GG_PHASER      spill + default-VDB incremental marking. Only the stopped
+ *                  phases (GC_EVENT_MARK_START..END) are observable; marking
+ *                  increments between them are not exposed by BDWGC and are
+ *                  not estimated here. */
+#if defined(GG_PHASER)
+  #define GG_SPILL 1
+  #define GG_COLLECTOR "phaser"
+  #define GG_COLLECTOR_LABEL "PHASER \xc2\xb7 incremental, stopped phases only"
+#elif defined(GG_STOPWATCH)
+  #define GG_SPILL 1
+  #define GG_COLLECTOR "stopwatch"
+  #define GG_COLLECTOR_LABEL "STOPWATCH \xc2\xb7 full GC at any allocation"
+#else
+  #define GG_GATEKEEPER 1
+  #define GG_COLLECTOR "between-frame"
+  #define GG_COLLECTOR_LABEL "GATEKEEPER \xc2\xb7 full GC between frames"
+#endif
+
+extern "C" char const *gg_collector_label()
+{
+  return GG_COLLECTOR_LABEL;
+}
+
 namespace
 {
   constexpr auto web_ns{ "org.jank-lang.garbage-galaxy.web" };
@@ -48,14 +76,75 @@ namespace
   double gc_ms{}, gc_max_ms{};
   unsigned gcs{};
 
+  bool force_next_gc{};
+  /* Per-frame event accumulator, folded into the next telemetry sample. If a
+   * frame has several events their durations add up and the most significant
+   * kind wins (full > stopped phase > slice). */
+  double last_event_ms{};
+  int last_event_kind{}; /* 0 none, 1 full collection, 2 stopped phase, 3 slice */
+
+  void note_event(int kind, double dt)
+  {
+    gc_ms += dt;
+    gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
+    ++gcs;
+    last_event_ms += dt;
+    if(!last_event_kind || kind < last_event_kind)
+    {
+      last_event_kind = kind;
+    }
+  }
+
+#ifdef GG_SPILL
+  /* Spill builds: BDWGC is never disabled. Full collections are timed from
+   * GC_EVENT_START to GC_EVENT_END. In Phaser, a cycle finished by
+   * incremental marking does not emit START/END, so stopped phases are timed
+   * from MARK_START to MARK_END instead and cycles are counted via gc_no. */
+  double event_t0{}, mark_t0{};
+  bool in_full{};
+
+  void GC_CALLBACK on_gc(GC_EventType e)
+  {
+    auto const now{ emscripten_get_now() };
+    switch(e)
+    {
+      case GC_EVENT_START:
+        in_full = true;
+        event_t0 = now;
+        break;
+      case GC_EVENT_END:
+        in_full = false;
+        note_event(1, now - event_t0);
+        break;
+      case GC_EVENT_MARK_START:
+        mark_t0 = now;
+        break;
+      case GC_EVENT_MARK_END:
+        if(!in_full)
+        {
+          note_event(2, now - mark_t0);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  /* Only the test hook and attract start force a collection here. */
+  void collect_if_needed()
+  {
+    if(!force_next_gc)
+    {
+      return;
+    }
+    force_next_gc = false;
+    GC_gcollect();
+  }
+#else
   /* Optimized wasm keeps pointers in locals that BDWGC cannot scan, so the
    * collector stays disabled while jank code runs. Between frames no jank
    * frame is live: everything reachable hangs off static data (__rt_ctx, Var
    * slots, constants), which is registered as a root. */
-  bool force_next_gc{};
-  double last_event_ms{};
-  int last_event_kind{}; /* 0 none, 1 full collection, 2 stopped phase, 3 slice */
-
   void collect_if_needed()
   {
     if(!force_next_gc && GC_get_bytes_since_gc() < GC_THRESHOLD)
@@ -67,13 +156,9 @@ namespace
     GC_enable();
     GC_gcollect();
     GC_disable();
-    auto const dt{ emscripten_get_now() - t0 };
-    gc_ms += dt;
-    gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
-    ++gcs;
-    last_event_kind = 1;
-    last_event_ms = dt;
+    note_event(1, emscripten_get_now() - t0);
   }
+#endif
 
   void call_web(char const *name)
   {
@@ -109,6 +194,9 @@ namespace
     frame_index = 0;
     gc_ms = gc_max_ms = 0;
     gcs = 0;
+    /* Do not carry a setup collection into the first recorded sample. */
+    last_event_kind = 0;
+    last_event_ms = 0;
   }
 
   void record_frame(double raf, double frame_ms, double sim_ms, double render_ms)
@@ -309,7 +397,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
   char browser[256];
   gg_user_agent(browser, sizeof(browser));
   size_t off{ (size_t)std::snprintf(buf, cap,
-                            "{\"commit\":\"%s\",\"collector\":\"between-frame\",\"memory\":\"%s\","
+                            "{\"commit\":\"%s\",\"collector\":\"%s\",\"memory\":\"%s\","
                             "\"threshold\":%u,\"seed\":%d,\"label\":\"%s\",\"frames\":%d,"
                             "\"checksum\":\"%s\",\"browser\":\"%s\",\"gcs\":%u,\"gc_ms\":%.3f,"
                             "\"gc_max_ms\":%.3f,\"fields\":[\"raf_ms\",\"heap\",\"free\",\"frame_ms\","
@@ -320,8 +408,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
 #else
                             "dev",
 #endif
-#ifdef MEMORY64
-                            "native64",
+                            GG_COLLECTOR,
+#ifdef GG_MEMORY
+                            GG_MEMORY,
 #else
                             "lowered",
 #endif
@@ -391,7 +480,15 @@ int main(int argc, char const **argv)
   GC_init();
   GC_set_warn_proc(quiet_warn);
   GC_add_roots(&__global_base, &__heap_base);
+#ifdef GG_SPILL
+  GC_set_on_collection_event(on_gc);
+  #ifdef GG_PHASER
+  /* DEFAULT_VDB: every page counts as dirty, so no write barriers needed. */
+  GC_enable_incremental();
+  #endif
+#else
   GC_disable();
+#endif
   return jank_init_static(argc, argv, true, [](int const argc, char const **argv) {
     (void)argc;
     (void)argv;

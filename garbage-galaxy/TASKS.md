@@ -20,16 +20,6 @@
 
 ## Next — observatory and collector fleet
 
-- [ ] **GG-023 — Add Stopwatch.**  
-  Build the patched spill stop-the-world page with the same game AOT input.
-  Acceptance: identical attract-mode checksum and at least three interleaved
-  runs against Gatekeeper; report size, startup, heap, pause and frame metrics.
-
-- [ ] **GG-024 — Add Phaser.**  
-  Build spill + default-VDB incremental collection. Clearly label stopped-phase
-  observability limits. Acceptance: same checksum and interleaved measurements;
-  do not compare event counts as if they were complete cycle counts.
-
 - [ ] **GG-025 — Add the Monolith encounter.**  
   Implement deterministic temporary-world generation and a small retained core.
   Add monolithic and rooted multi-frame strategies with identical checksums.
@@ -105,6 +95,50 @@
   spilling. Preserve the default build unless the result is a clear improvement.
 
 ## Done
+
+- [x] **GG-023 — Stopwatch.**  
+  `COLLECTOR=stopwatch ./build` links the same objects with patched
+  `--spill-pointers` (`./build-binaryen`: Binaryen ec93a4a plus the flappy
+  wasm64 patch, built privately under `target/`; the scratch checkout is not
+  touched). BDWGC stays enabled and collects at any allocation, including
+  inside `step!`/`draw!`; full collections are timed START→END with
+  `GC_set_on_collection_event`. `test.mjs` passes with the same checksums
+  (3791396932 idle at frame 600, 1739581390 for attract seed 4242 × 900).
+  `bench.mjs`, 3 interleaved rounds with rotating order after a warm-up
+  round, seed 20261203 × 1800 frames, Chromium 158 headless SwiftShader,
+  host load1 3.0–6.1 (8 vCPU; not a quiet host). Checksum 3502606543 on
+  every run:
+
+  | | Gatekeeper | Stopwatch |
+  |---|---|---|
+  | page size | 7.1 MB | 13.4 MB |
+  | startup | 738 ms (710–741) | 1014 ms (991–1077) |
+  | allocated | 74 MB | 74 MB |
+  | max GC heap | 66.2 MB | 26.2 MB |
+  | full collections | 4 | 3 |
+  | total pause | 17.4 ms (16.1–18.8) | 17.0 ms (15.9–19.0) |
+  | max pause | 5.6 ms (5.1–6.8) | 7.9 ms (6.4–9.6) |
+  | work p50 / p99 / max | 1.1 / 3.5 / 10.9 ms | 1.1 / 1.9 / 14.7 ms |
+  | rAF p95 / max | 17.0 / 39.6 ms | 17.0 / 41.3 ms |
+
+  Stopwatch keeps a 2.5× smaller heap for +89% page size and +37% startup.
+  Its pauses land inside a frame. Frame-time differences are within host
+  noise.
+
+- [x] **GG-024 — Phaser.**  
+  `COLLECTOR=phaser ./build`: spill plus `GC_enable_incremental()` with
+  default VDB (no write barriers). Observability limit, also stated in the
+  in-game label: only stopped phases are visible (`GC_EVENT_MARK_START`→
+  `MARK_END`, drawn as STOP). The incremental marking work between them
+  (`GC_mark_some` inside allocations) emits no event and is not estimated;
+  `work_ms` per frame includes it. Same checksums in `test.mjs` and the bench
+  (3502606543). Same 3-round interleaved bench: 13.4 MB page, startup
+  1033 ms, max heap 17.3 MB, 48 cycles each ending in one stopped phase,
+  stopped total 228 ms (201–239), stopped max 8.2 ms (8.1–8.6), work
+  p50/p99/max 1.2/6.4/16.3 ms, rAF p95 17.0 ms. The 48 stopped phases are
+  not comparable to Gatekeeper's 4 full collections: they are cycles under a
+  much smaller heap, and their total excludes the unexposed marking
+  increments. Compare whole-run work instead: p99 6.4 ms vs 3.5 ms.
 
 - [x] **GG-022 — Deterministic attract mode and JSON export.**  
   `attract.jank` computes autopilot input in jank from the model and the

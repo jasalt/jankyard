@@ -28,6 +28,7 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
           void gg_textf(int score, int x, int y, int size, unsigned argb)
           { DrawText(TextFormat(\"SCORE %06i\", score), x, y, size, gg_color(argb)); }
           extern \"C\" double jank_gg_sample(int i, int field);
+          extern \"C\" char const *gg_collector_label();
           extern \"C\" int jank_gg_sample_count();
           /* Heap skyline + frame graph, drawn natively from the telemetry
            * ring so the observatory adds no jank allocation per frame.
@@ -148,7 +149,7 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
   (doseq [i (range 3)]
     (cpp/gg_rect (- 940 (* i 26)) 20 18 18
                  (if (< i (- 3 (:deaths s))) magenta dim)))
-  (cpp/gg_text "GATEKEEPER · full GC between frames" 20 508 14 dim))
+  (cpp/gg_text (cpp/gg_collector_label) 20 508 14 dim))
 
 (defn draw-telemetry!
   "Observatory panel (Tab toggles): heap skyline above, frame times below."

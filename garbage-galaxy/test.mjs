@@ -164,12 +164,16 @@ try {
   assert.ok(hit, `forced collection recorded near sample ${target}: ${JSON.stringify(ev)}`);
   assert.equal(hit[0], target, 'forced collection at requested frame');
   assert.ok(hit[2] > 0, 'forced collection has measured duration');
-  assert.equal(hit[3], gcBefore + 1, 'gc_no advanced by one');
+  // Phaser: GC_gcollect first finishes any in-progress incremental cycle, then
+  // runs a full one, so gc_no may advance by 2. Other ships: exactly one.
+  if (process.env.PAGE === 'phaser.html') assert.ok(hit[3] >= gcBefore + 1, 'gc_no advanced');
+  else assert.equal(hit[3], gcBefore + 1, 'gc_no advanced by one');
   const [jsonText, liveCount] = await run(`(p => { const s = Module.UTF8ToString(Number(p)); Module._free(p);
     return [s, Module._jank_gg_sample_count()]; })(Module._jank_gg_telemetry_json())`);
   const json = JSON.parse(jsonText);
   assert.equal(json.samples.length, liveCount, 'telemetry json sample count');
-  assert.equal(json.collector, 'between-frame', 'telemetry json collector');
+  const expected = { 'index.html': 'between-frame', 'stopwatch.html': 'stopwatch', 'phaser.html': 'phaser' };
+  assert.equal(json.collector, expected[process.env.PAGE || 'index.html'], 'telemetry json collector');
   console.log(`forced gc at sample ${target}: ${hit[2].toFixed(2)} ms, gc_no ${hit[3]}; json ${json.samples.length} samples`);
   // GG-022: attract mode. Same seed + frames on two fresh pages must reach the
   // same final checksum, even when the second run is disturbed by extra forced

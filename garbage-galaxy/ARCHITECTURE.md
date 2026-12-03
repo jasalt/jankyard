@@ -106,14 +106,19 @@ reinitialization.
 | Output | Configuration | Role |
 |---|---|---|
 | `index.html` | Lowered memory, between-frame full GC | Default and first playable build |
-| `spill.html` | Patched `--spill-pointers`, stop-the-world | Arbitrary-allocation collection comparison |
-| `spill-incremental.html` | Patched spill + default-VDB incremental | Short stopped-phase comparison |
+| `stopwatch.html` | Patched `--spill-pointers`, stop-the-world | Arbitrary-allocation collection comparison |
+| `phaser.html` | Patched spill + default-VDB incremental | Short stopped-phase comparison |
 | `incremental.html` | No-spill slices between frames | Laboratory negative/retention comparison |
 | `gc-off.html` | Collection disabled, controlled memory cap | Allocation-ceiling probe |
 | `index-native64.html` | Native Memory64 | Opt-in compatibility/performance probe |
 
 The default build must not require `EM_BINARYEN_ROOT`. Spill pages use the
-repository's documented patched Binaryen only when explicitly built.
+repository's documented patched Binaryen only when explicitly built:
+`./build-binaryen` builds `wasm-opt` from Binaryen `ec93a4a` with
+`../jank-flappy-wasm/probes/binaryen-spill-pointers-wasm64.patch` under
+`target/binaryen` and prints the `EM_BINARYEN_ROOT` to export;
+`COLLECTOR=stopwatch ./build` / `COLLECTOR=phaser ./build` then link the same
+objects with `--spill-pointers`.
 
 All variants run the same AOT game namespaces and seed/input stream. Build-time
 configuration may select collector policy but must not alter simulation code or
