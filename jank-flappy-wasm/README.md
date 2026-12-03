@@ -54,6 +54,21 @@ The middle row is the value-preserving fix proposed upstream, done from Jank cod
 
 The between-frame policy is a real limitation. A long computation in a single frame can only grow the heap, and an embedding has to know its safe points. It is not the general solution desktop jank has.
 
+## Browser target without the Memory64 feature
+
+`MEMORY=lowered ./build` keeps the same wasm64 C++ object layout, 8-byte NaN-boxed references and patched BDWGC. At final link Emscripten `-sMEMORY64=2` applies Binaryen's `--memory64-lowering` and `--table64-lowering`. This sidesteps the [upstream wasm32 `oref` blocker](../docs/upstream-issues/2026-12-02-jank-wasm32-oref-pointer-width/) without changing Jank. It is **not** a wasm32 C++ build or an engine-managed heap. It emits sibling HTML, JS and wasm files under `target/`; the normal `index.html` is untouched.
+
+```sh
+MEMORY=lowered ./build
+python3 -m http.server --bind 127.0.0.1 --directory target 8000
+# in another terminal
+PAGE=http://127.0.0.1:8000/index-lowered.html node test.mjs /path/to/chromium
+```
+
+Binaryen 133 `wasm-dis target/index-lowered.wasm` reported `(memory $0 340 32768)` (i32 indices, 2 GiB maximum for this build) and an i32 `funcref` table. Chromium 153 passed the menu/score/pause/restart test with 10 collections. `MAIN=desktop GC_THRESHOLD=0 MEMORY=lowered ./build` → `desktop-main-lowered.html` also passed (529 collections). This removes the **Memory64** browser requirement, not the WebGL, BigInt or other toolchain requirements. Linux JavaScriptCoreGTK 2.54.3 validated the **actual lowered game module**, while rejecting a minimal Memory64 control (see the [reproduction](probes/#compatibility-checks)). WebKitGTK MiniBrowser under Xvfb crashed initializing EGL before navigation completed; that is not a game pass or a Wasm validation failure. No Safari/iOS run, large-heap test or comparative performance claim. The lowered target omits the Memory64 warning; test actual gameplay on WebKit before promoting it.
+
+For the separate question of who owns references passed to JS, the [host-root probe](probes/) puts a real Jank string's token inside a WasmGC struct. The engine handle survives collection; the Jank allocation does not unless the embedding roots it. See the [upstream limitations and workaround](../docs/upstream-issues/2026-12-03-jank-wasm-host-roots/).
+
 ## Build option: the example's own `-main`
 
 `MAIN=desktop ./build` writes `desktop-main.html`, which runs the example's own blocking `-main` through `(apply -main args)`, as jank's generated `main` does. `web.jank` is still loaded, but only for `minimize-var-meta!`; its `init!` and `frame!` are unused.

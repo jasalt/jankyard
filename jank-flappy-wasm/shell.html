@@ -3,9 +3,13 @@
 <style>body{margin:0;background:#12072f;color:#ccc;font:14px system-ui;display:grid;place-items:center;min-height:100vh}canvas{display:block}pre{min-height:1.5em}p{text-align:center}#safari{color:#fc9;max-width:min(656px,94vw);margin:1em auto}#safari img{display:block;width:100%;height:auto;margin-bottom:.6em}a{color:#9cf}</style></head>
 <body><main><p id="safari" hidden><img src="safari-fail.webp" loading="lazy" width="656" height="600" alt="A Safari dialog: this website is not supported by this version of Safari.">Safari does not support <a href="https://caniuse.com/wf-wasm-memory64">WebAssembly Memory64</a>, which this page needs. Try Chrome or Firefox.</p><canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas><p>jank's flappy-bird example (source file unmodified), AOT-compiled to wasm64 · <a href="https://github.com/jasalt/jankyard/tree/master/jank-flappy-wasm">Source</a></p><pre id="log"></pre></main>
 <script>
+#if MEMORY64 == 1
 // Safari (and every iOS browser, which is WebKit: CriOS, FxiOS) says "Safari" but not "Chrome".
 if (/Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|Android/.test(navigator.userAgent))
   document.getElementById('safari').hidden = false;
+#else
+document.getElementById('safari').remove();
+#endif
 var log = document.getElementById('log');
 var Module = { canvas: document.getElementById('canvas'), print: t => console.log(t),
   printErr: t => { console.error(t); log.textContent += t + '\n'; } };

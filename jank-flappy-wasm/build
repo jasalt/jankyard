@@ -4,6 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${JANK:=jank}" "${JANK_SRC:?jank checkout}" "${INC:?jank include dir}" "${GC_SRC:?patched BDWGC}" "${GC_LIB:?wasm64 libgc.a}"
+case ${MEMORY:-native64} in
+  native64|lowered) ;;
+  *) echo 'MEMORY must be native64 or lowered' >&2; exit 2 ;;
+esac
 t=$PWD/target
 rt=$t/runtime
 o=$t/obj
@@ -120,10 +124,17 @@ main=() link=() out=index.html
 if [[ ${MAIN:-} == desktop ]]; then
   main=(-DDESKTOP_MAIN) link=(-sASYNCIFY -sASYNCIFY_STACK_SIZE=1MB -Wl,--wrap=WindowShouldClose) out=desktop-main.html
 fi
+pack=(-sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0)
+if [[ ${MEMORY:-} == lowered ]]; then
+  # Keep the C++ ABI (including 8-byte orefs); lower memory accesses at link time.
+  link+=(-sMEMORY64=2)
+  out="$t/${out%.html}-lowered.html"
+  pack=() # inspectable .wasm; serve HTML/JS/wasm together
+fi
 em++ "${jf[@]}" "${main[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -c main.cpp -o "$t/app_main.o"
 
 em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" "${link[@]}" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
-  -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB -sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0 \
+  -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB "${pack[@]}" \
   -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_test_state -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
   --shell-file shell.html -o "$out"
 cmp "$example" "$t/src/org/jank_lang/example/flappy_bird.jank"

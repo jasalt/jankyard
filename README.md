@@ -14,7 +14,7 @@ Experiments with [jank](https://jank-lang.org): GUI apps, library ports and jank
 
 ## WASM demos
 
-All three demos compile jank ahead of time on the host to C++, then build it with Emscripten for **wasm64** (WebAssembly memory64), linked against a [patched BDWGC](vector-feedback/web/wasm/collector/README.md). wasm64 is needed because jank's object references need 64-bit slots. None of them has a JIT, `eval` or a REPL in the browser. Each page is one Emscripten-built `index.html`. **Safari does not support [WebAssembly Memory64](https://caniuse.com/wf-wasm-memory64)**, and neither does any other iOS browser, since they all use Safari's engine.
+All three demos compile jank ahead of time on the host to C++, then build it with Emscripten for **wasm64** (WebAssembly memory64), linked against a [patched BDWGC](vector-feedback/web/wasm/collector/README.md). Jank's object references need 64-bit slots, but not necessarily a Memory64 browser: the optional [lowered-memory flappy build](jank-flappy-wasm/README.md#browser-target-without-the-memory64-feature) keeps those slots and emits 32-bit memory accesses. The published pages still use Memory64. None of them has a JIT, `eval` or a REPL in the browser. Each page is one Emscripten-built `index.html`. **Safari does not support [WebAssembly Memory64](https://caniuse.com/wf-wasm-memory64)**, and neither does any other iOS browser, since they all use Safari's engine.
 
 | | Live | Page |
 |---|---|---|

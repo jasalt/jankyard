@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const profile = await mkdtemp(`${tmpdir()}/janky-`);
 const chrome = spawn(process.argv[2] || 'chromium', ['--headless', '--no-sandbox',
   '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage',
-  `--user-data-dir=${profile}`, '--remote-debugging-port=0', `file://${here}/${process.env.PAGE || 'index.html'}`], { stdio: 'ignore' });
+  `--user-data-dir=${profile}`, '--remote-debugging-port=0', new URL(process.env.PAGE || 'index.html', import.meta.url).href], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MENU = 0, PLAYING = 1, PAUSED = 2, OVER = 3;
 let ws;

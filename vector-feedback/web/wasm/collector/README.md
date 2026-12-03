@@ -65,4 +65,6 @@ This gives correct roots only at points where every live jank frame is suspended
 
 **Follow-up:** the [AOT integration witness](../integration/README.md) runs two actual Jank-generated arities with a registered module global and caller-side root slot, including negative controls for each.
 
+**Host boundary:** a [two-module WasmGC/BDWGC probe](../../../../jank-flappy-wasm/probes/) checks both a missing host root and conservative retention by a tagged *integer*. The [lowered-memory browser build](../../../../jank-flappy-wasm/README.md#browser-target-without-the-memory64-feature) changes the memory index type, not these GC semantics.
+
 **Integration consequence:** backporting the configuration change gets a usable *allocator and collector for explicitly rooted references*, not a drop-in GC for arbitrary compiled Jank. A runtime port needs to register module/global storage and keep all live references visible across every possible collection (for example via compiler-maintained shadow root slots, or a separately validated Wasm-local scanning mechanism). Spilling just the witness local is not a general fix. Typed allocation, optimized Jank-generated frames, threads, and browser behavior were not validated; this probe does not link libjank.
