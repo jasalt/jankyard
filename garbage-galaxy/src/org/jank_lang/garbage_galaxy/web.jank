@@ -6,7 +6,8 @@
   (:require [org.jank-lang.garbage-galaxy.model :as m]
             [org.jank-lang.garbage-galaxy.simulation :as sim]
             [org.jank-lang.garbage-galaxy.render :as render]
-            [org.jank-lang.garbage-galaxy.attract :as attract]))
+            [org.jank-lang.garbage-galaxy.attract :as attract]
+            [org.jank-lang.garbage-galaxy.monolith :as mono]))
 
 (def global-state (m/initial-model 20261203))
 
@@ -32,7 +33,8 @@
 
 (defn- axis [neg pos] (- (if pos 1 0) (if neg 1 0)))
 
-(cpp/raw "extern \"C\" int gg_touch_count();
+(cpp/raw "extern \"C\" int gg_take_request();
+extern \"C\" int gg_touch_count();
 extern \"C\" int gg_touch_x(int index);
 extern \"C\" int gg_touch_y(int index);")
 
@@ -71,7 +73,12 @@ extern \"C\" int gg_touch_y(int index);")
                 (cpp/IsKeyDown cpp/KEY_SPACE))
       :dash (cpp/IsKeyDown cpp/KEY_LEFT_SHIFT)
       :pause (cpp/IsKeyPressed cpp/KEY_P)
-      :start start}
+      :start start
+      ;; Monolith: 1 overcharge, 2 partition; the page buttons post the same
+      ;; request through gg_take_request (1 / 2), consumed once.
+      :monolith (let [req (cpp/gg_take_request)]
+                  (cond (or (cpp/IsKeyPressed cpp/KEY_ONE) (= req 1)) :overcharge
+                        (or (cpp/IsKeyPressed cpp/KEY_TWO) (= req 2)) :partition))}
      touch)))
 
 (cpp/raw "extern \"C\" void gg_set_entities(int n);
@@ -94,9 +101,13 @@ extern \"C\" void gg_end_attract();")
 
 (defn start-attract!
   "Called by the host between frames, after it has collected and reset the
-   telemetry ring."
-  [seed frames]
-  (def attract-run {:seed seed :frames frames :tick 0})
+   telemetry ring. `monolith` (0 none, 1 overcharge, 2 partition) schedules a
+   Monolith encounter at tick `monolith-at`, as part of the deterministic
+   input stream: page requests are ignored during attract runs."
+  [seed frames monolith monolith-at]
+  (def attract-run {:seed seed :frames frames :tick 0
+                    :monolith (case monolith 1 :overcharge 2 :partition nil)
+                    :monolith-at monolith-at})
   (publish! (assoc (m/initial-model seed) :mode :playing)))
 
 (defn- attract-done? []
@@ -114,7 +125,10 @@ extern \"C\" void gg_end_attract();")
     (not (attract-done?))
     (let [tick (:tick attract-run)]
       (def attract-run (assoc attract-run :tick (inc tick)))
-      (publish! (sim/step-model global-state (attract/input global-state tick))))
+      (publish! (sim/step-model global-state
+                                (cond-> (attract/input global-state tick)
+                                  (= tick (:monolith-at attract-run))
+                                  (assoc :monolith (:monolith attract-run))))))
 
     ;; Finished: hold the final state for export until Enter returns to menu.
     (cpp/IsKeyPressed cpp/KEY_ENTER)
@@ -153,4 +167,11 @@ extern \"C\" void gg_end_attract();")
    (:seed global-state)
    (:frames global-state)
    (cpp/gg_touch_count)
-   (if attract-run (- (:frames attract-run) (:tick attract-run)) -1)])
+   (if attract-run (- (:frames attract-run) (:tick attract-run)) -1)
+   ;; 11 monolith cells folded, 12 monolith steps, 13 core checksum,
+   ;; 14 strategy (0 none, 1 overcharge, 2 partition), 15 world size held live
+   (or (:next (:monolith global-state)) -1)
+   (or (:steps (:monolith global-state)) 0)
+   (if-let [e (:monolith global-state)] (mono/core-checksum (:core e)) 0)
+   (case (:strategy (:monolith global-state)) :overcharge 1 :partition 2 0)
+   (or (:world-size (:monolith global-state)) 0)])

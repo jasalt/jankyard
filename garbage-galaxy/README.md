@@ -73,10 +73,26 @@ No `EM_BINARYEN_ROOT` and no upstream jank checkout changes are needed. The
 generated page and objects live under `target/` (ignored), except the final
 self-contained `index.html` at the project root (also ignored).
 
+### Collector ships
+
+Stopwatch (`stopwatch.html`) and Phaser (`phaser.html`) link the same objects
+with a patched Binaryen `--spill-pointers` pass, so BDWGC can collect during
+jank code. They are opt-in:
+
+```sh
+./build-binaryen                                  # once, ~6 min, under target/binaryen
+export EM_BINARYEN_ROOT=$PWD/target/binaryen/root
+COLLECTOR=stopwatch ./build
+COLLECTOR=phaser ./build
+PAGE=stopwatch.html node test.mjs /path/to/chromium
+PAGES=index.html,stopwatch.html,phaser.html node bench.mjs /path/to/chromium 3   # interleaved
+PAGES=index.html,stopwatch.html,phaser.html ROUNDS=3 node monolith.mjs /path/to/chromium
+```
+
 ## Controls
 
 WASD/arrows move, mouse aims and fires (hold), Shift dashes, P pauses, Enter
-starts/restarts. Touch: a touch on the left half moves toward it, a touch on
+starts/restarts, 1/2 trigger the Monolith (overcharge/partition) during play. Touch: a touch on the left half moves toward it, a touch on
 the right half aims and fires toward it, a tap in the top-right corner pauses.
 
 ## Next task

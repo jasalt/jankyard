@@ -75,7 +75,8 @@ function summarize(page, startup_ms, t) {
   const dts = raf.slice(1).map((x, i) => x - raf[i]);
   const work = S.map(s => s[3]);
   // Event durations recorded per frame (FULL=1, STOP=2, SLICE=3).
-  const events = S.filter(s => s[7]).map(s => s[8]);
+  const evFrames = S.filter(s => s[7]);
+  const events = evFrames.map(s => s[8]);
   return {
     page, collector: t.collector, memory: t.memory, commit: t.commit, checksum: t.checksum,
     frames: S.length, startup_ms,
@@ -83,9 +84,9 @@ function summarize(page, startup_ms, t) {
     heap_mb_end: +(S.at(-1)[1] / 2 ** 20).toFixed(1),
     heap_mb_max: +(Math.max(...S.map(s => s[1])) / 2 ** 20).toFixed(1),
     gc_cycles: S.at(-1)[6] - S[0][6],
-    events: events.length, event_kinds: [...new Set(S.filter(s => s[7]).map(s => s[7]))],
+    events: evFrames.reduce((a, s) => a + s[13], 0), event_kinds: [...new Set(evFrames.map(s => s[7]))],
     event_ms_total: +events.reduce((a, b) => a + b, 0).toFixed(2),
-    event_ms_max: +Math.max(0, ...events).toFixed(2),
+    event_ms_max: +Math.max(0, ...evFrames.map(s => s[14])).toFixed(2),
     work_p50: median(work), work_p99: q(work, 0.99), work_max: Math.max(...work),
     raf_p50: +median(dts).toFixed(1), raf_p95: +q(dts, 0.95).toFixed(1), raf_max: +Math.max(...dts).toFixed(1),
     raf_over_16_9: dts.filter(x => x > 16.9).length, raf_over_33_4: dts.filter(x => x > 33.4).length

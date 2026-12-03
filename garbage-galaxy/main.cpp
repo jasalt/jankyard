@@ -19,6 +19,8 @@ extern "C" void jank_load_clojure_core();
 extern "C" void jank_module_set_loaded(char const *);
 extern "C" void jank_module_register(char const *, void (*)());
 EM_JS(int, gg_touch_count, (), { return Module.ggTouches.length; });
+/* One pending page request (Monolith buttons), consumed by the next step. */
+EM_JS(int, gg_take_request, (), { const r = Module.ggRequest | 0; Module.ggRequest = 0; return r; });
 EM_JS(int, gg_touch_x, (int i), { return Module.ggTouches[i] ? Module.ggTouches[i][0] : -1; });
 EM_JS(int, gg_touch_y, (int i), { return Module.ggTouches[i] ? Module.ggTouches[i][1] : -1; });
 
@@ -33,6 +35,7 @@ extern "C" void jank_load_org_jank_lang_garbage_galaxy_model();
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_simulation();
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_render();
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_attract();
+extern "C" void jank_load_org_jank_lang_garbage_galaxy_monolith();
 extern "C" void jank_load_org_jank_lang_garbage_galaxy_web();
 extern "C" char __global_base, __heap_base;
 namespace jank::util { void print_current_exception(); }
@@ -80,8 +83,9 @@ namespace
   /* Per-frame event accumulator, folded into the next telemetry sample. If a
    * frame has several events their durations add up and the most significant
    * kind wins (full > stopped phase > slice). */
-  double last_event_ms{};
+  double last_event_ms{}, last_event_max_ms{};
   int last_event_kind{}; /* 0 none, 1 full collection, 2 stopped phase, 3 slice */
+  int last_event_count{};
 
   void note_event(int kind, double dt)
   {
@@ -89,6 +93,8 @@ namespace
     gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
     ++gcs;
     last_event_ms += dt;
+    last_event_max_ms = dt > last_event_max_ms ? dt : last_event_max_ms;
+    ++last_event_count;
     if(!last_event_kind || kind < last_event_kind)
     {
       last_event_kind = kind;
@@ -181,6 +187,7 @@ namespace
     double raf_ms, frame_ms, sim_ms, render_ms;
     double heap, free_bytes, wasm_bytes, allocated;
     double gc_no, event_kind, event_ms, entities, score;
+    double event_count, event_max_ms;
   };
   int gg_entities{}, gg_score{}, gg_seed{};
   constexpr size_t max_samples{ 1 << 14 };
@@ -197,6 +204,8 @@ namespace
     /* Do not carry a setup collection into the first recorded sample. */
     last_event_kind = 0;
     last_event_ms = 0;
+    last_event_max_ms = 0;
+    last_event_count = 0;
   }
 
   void record_frame(double raf, double frame_ms, double sim_ms, double render_ms)
@@ -213,11 +222,15 @@ namespace
     s.gc_no = GC_get_gc_no();
     s.event_kind = last_event_kind;
     s.event_ms = last_event_ms;
+    s.event_count = last_event_count;
+    s.event_max_ms = last_event_max_ms;
     s.entities = gg_entities;
     s.score = gg_score;
     ++sample_count;
     last_event_kind = 0;
     last_event_ms = 0;
+    last_event_max_ms = 0;
+    last_event_count = 0;
   }
 
   void start_pending_attract();
@@ -250,9 +263,11 @@ namespace
 
 /* Read-only debug vector published by web/debug-vec: 0 mode (0 menu, 1
  * playing, 2 paused, 3 game-over), 1 score, 2 player x, 3 player y,
- * 4 enemy count, 5 projectile count, 6 deaths, 7 run seed, 8 frame count, 9 touch count, 10 attract frames left (-1 = manual). It never writes
+ * 4 enemy count, 5 projectile count, 6 deaths, 7 run seed, 8 frame count, 9 touch count, 10 attract frames left (-1 = manual), 11-15 Monolith (see web/debug-vec). It never writes
  * game state. */
 extern "C" jank_object_ref jank_call2(jank_object_ref, jank_object_ref, jank_object_ref);
+extern "C" jank_object_ref
+jank_call4(jank_object_ref, jank_object_ref, jank_object_ref, jank_object_ref, jank_object_ref);
 extern "C" jank_object_ref jank_integer_create(long long);
 extern "C" long long jank_to_integer(jank_object_ref);
 
@@ -298,7 +313,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int jank_gg_force_gc()
  * measured window from the same post-boot state. */
 namespace
 {
-  int pending_attract_seed{}, pending_attract_frames{};
+  int pending_attract_seed{}, pending_attract_frames{}, pending_monolith{}, pending_monolith_at{};
   bool attract_pending{};
   char run_label[16]{ "manual" };
 }
@@ -307,7 +322,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE void jank_gg_start_attract(int seed, int frames)
 {
   pending_attract_seed = seed;
   pending_attract_frames = frames;
+  pending_monolith = pending_monolith_at = 0;
   attract_pending = true;
+}
+
+/* Attract run with a Monolith encounter (1 overcharge, 2 partition)
+ * requested at attract tick `at`. */
+extern "C" EMSCRIPTEN_KEEPALIVE void jank_gg_start_monolith(int seed, int frames, int strategy, int at)
+{
+  jank_gg_start_attract(seed, frames);
+  pending_monolith = strategy;
+  pending_monolith_at = at;
 }
 
 namespace
@@ -321,9 +346,11 @@ namespace
     attract_pending = false;
     try
     {
-      jank_call2(jank_deref(jank_var_intern_c(web_ns, "start-attract!")),
+      jank_call4(jank_deref(jank_var_intern_c(web_ns, "start-attract!")),
                  jank_integer_create(pending_attract_seed),
-                 jank_integer_create(pending_attract_frames));
+                 jank_integer_create(pending_attract_frames),
+                 jank_integer_create(pending_monolith),
+                 jank_integer_create(pending_monolith_at));
     }
     catch(...)
     {
@@ -359,7 +386,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int jank_gg_sample_count()
 
 /* field: 0 heap, 1 free, 2 frame_ms, 3 sim_ms, 4 render_ms, 5 gc_no,
  * 6 event_kind, 7 event_ms, 8 entities, 9 score, 10 allocated, 11 wasm_bytes,
- * 12 raf_ms. Oldest retained sample first. */
+ * 12 raf_ms, 13 event_count, 14 event_max_ms. event_ms is the sum of all
+ * events folded into that frame; event_max_ms is the longest single one.
+ * Oldest retained sample first. */
 extern "C" EMSCRIPTEN_KEEPALIVE double jank_gg_sample(int i, int field)
 {
   auto const n{ jank_gg_sample_count() };
@@ -383,6 +412,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double jank_gg_sample(int i, int field)
     case 10: return s.allocated;
     case 11: return s.wasm_bytes;
     case 12: return s.raf_ms;
+    case 13: return s.event_count;
+    case 14: return s.event_max_ms;
     default: return 0;
   }
 }
@@ -402,7 +433,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
                             "\"checksum\":\"%s\",\"browser\":\"%s\",\"gcs\":%u,\"gc_ms\":%.3f,"
                             "\"gc_max_ms\":%.3f,\"fields\":[\"raf_ms\",\"heap\",\"free\",\"frame_ms\","
                             "\"sim_ms\",\"render_ms\",\"gc_no\",\"event_kind\",\"event_ms\","
-                            "\"entities\",\"score\",\"allocated\",\"wasm_bytes\"],\"samples\":[",
+                            "\"entities\",\"score\",\"allocated\",\"wasm_bytes\",\"event_count\","
+                            "\"event_max_ms\"],\"samples\":[",
 #ifdef GG_COMMIT
                             GG_COMMIT,
 #else
@@ -426,7 +458,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
   for(int i{}; i < n && off + 300 < cap; ++i)
   {
     off += (size_t)std::snprintf(buf + off, cap - off,
-                         "%s[%.3f,%.0f,%.0f,%.3f,%.3f,%.3f,%.0f,%.0f,%.3f,%.0f,%.0f,%.0f,%.0f]",
+                         "%s[%.3f,%.0f,%.0f,%.3f,%.3f,%.3f,%.0f,%.0f,%.3f,%.0f,%.0f,%.0f,%.0f,%.0f,%.3f]",
                          i ? "," : "",
                          jank_gg_sample(i, 12),
                          jank_gg_sample(i, 0),
@@ -440,7 +472,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE char *jank_gg_telemetry_json()
                          jank_gg_sample(i, 8),
                          jank_gg_sample(i, 9),
                          jank_gg_sample(i, 10),
-                         jank_gg_sample(i, 11));
+                         jank_gg_sample(i, 11),
+                         jank_gg_sample(i, 13),
+                         jank_gg_sample(i, 14));
   }
   std::snprintf(buf + off, cap - off, "]}");
   return buf;
@@ -498,6 +532,8 @@ int main(int argc, char const **argv)
                          &jank_load_org_jank_lang_garbage_galaxy_model);
     jank_module_register("org.jank-lang.garbage-galaxy.simulation",
                          &jank_load_org_jank_lang_garbage_galaxy_simulation);
+    jank_module_register("org.jank-lang.garbage-galaxy.monolith",
+                         &jank_load_org_jank_lang_garbage_galaxy_monolith);
     jank_module_register("org.jank-lang.garbage-galaxy.attract",
                          &jank_load_org_jank_lang_garbage_galaxy_attract);
     jank_module_register("org.jank-lang.garbage-galaxy.render",

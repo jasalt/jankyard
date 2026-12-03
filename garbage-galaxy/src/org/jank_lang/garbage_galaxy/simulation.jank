@@ -1,20 +1,37 @@
 (ns org.jank-lang.garbage-galaxy.simulation
   "Deterministic fixed-step simulation: (step-model model input) => new model.
    Positions are integers; one step is one 60 Hz frame. No raylib or clock."
-  (:require [org.jank-lang.garbage-galaxy.model :as m]))
+  (:require [org.jank-lang.garbage-galaxy.model :as m]
+            [org.jank-lang.garbage-galaxy.monolith :as mono]))
 
 (def player-speed 5)
 (def dash-speed 22)
 (def projectile-speed 11)
 (def projectile-life 45)
+(def monolith-cells 6000)
+(def monolith-batch 200)
+(def monolith-bonus 250)
+
+(defn- step-monolith
+  "Start an encounter on request (input :monolith is :overcharge or
+   :partition) when none is running, then advance the running one.
+   Returns [encounter bonus]."
+  [enc input seed frames]
+  (let [enc (if (and (:monolith input) (or (nil? enc) (mono/done? enc)))
+              (mono/start (:monolith input) (+ seed frames) monolith-cells monolith-batch)
+              enc)]
+    (if (and enc (not (mono/done? enc)))
+      (let [enc' (mono/step enc)]
+        [enc' (if (mono/done? enc') monolith-bonus 0)])
+      [enc 0])))
 
 (defn- clamp [x lo hi] (max lo (min hi x)))
 
 (defn- spawn-enemy [r]
   (let [r1 (m/next-rng r)
         r2 (m/next-rng r1)
-        edge (m/rand-int r1 4)
-        pos (m/rand-int r2 500)]
+        edge (m/rng-int r1 4)
+        pos (m/rng-int r2 500)]
     [(case edge
        0 {:x (+ 20 pos) :y 12}
        1 {:x (+ 20 pos) :y 528}
@@ -90,13 +107,16 @@
                                           (<= 0 (:x %) 960) (<= 0 (:y %) 540))))
           enemies (mapv #(step-enemy % (:x p) (:y p)) enemies)
           [enemies projectiles killed] (collide enemies projectiles)
+          [monolith bonus] (step-monolith (:monolith model) input
+                                          (:seed model) (:frames model))
           hurt (and (zero? (:inv p)) (some #(hit? % p 22) enemies))
           deaths (+ (:deaths model) (if hurt 1 0))
           over? (>= deaths 3)]
       (-> model
           (assoc :player (assoc p :inv (if hurt 90 (:inv p))))
           (assoc :enemies enemies :projectiles projectiles :rng r)
-          (assoc :score (+ (:score model) (* 10 killed)))
+          (assoc :score (+ (:score model) (* 10 killed) bonus))
+          (cond-> monolith (assoc :monolith monolith))
           (assoc :kills (+ (:kills model) killed) :deaths deaths)
           (assoc :mode (if over? :over (if (:pause input) :paused :playing)))
           (update :frames + 1)))

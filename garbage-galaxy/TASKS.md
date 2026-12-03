@@ -20,12 +20,6 @@
 
 ## Next — observatory and collector fleet
 
-- [ ] **GG-025 — Add the Monolith encounter.**  
-  Implement deterministic temporary-world generation and a small retained core.
-  Add monolithic and rooted multi-frame strategies with identical checksums.
-  Acceptance: results show peak heap, elapsed time and collection behavior for
-  each available collector.
-
 - [ ] **GG-026 — Add the Archive encounter.**  
   Vary retained history while holding allocation rate approximately constant.
   Acceptance: measurements distinguish live-set pressure from churn frequency.
@@ -95,6 +89,45 @@
   spilling. Preserve the default build unless the result is a clear improvement.
 
 ## Done
+
+- [x] **GG-025 — Monolith encounter.**  
+  `monolith.jank` generates 6000 procedural cells (tile vectors, link maps,
+  strings; ~250 MB allocated in total) and folds them into a small core (FNV
+  hash, ore count, top-8 cells). Overcharge builds the whole world as one
+  vector in a single step, then folds it. Partition generates and folds 200
+  cells per step over 30 frames, keeping only the core in the model between
+  frames. Triggers: in-game keys 1/2 and page buttons. Attract runs schedule
+  it through `jank_gg_start_monolith(seed, frames, strategy, tick)` so it is
+  part of the replayable input. `test.mjs` asserts the same core and final
+  checksum for both strategies on all three ships (core 338789117, checksum
+  1790520356 for seed 7). The telemetry samples gained `event_count` and
+  `event_max_ms`, so a frame with several collections reports its longest
+  single pause separately from the sum.
+
+  `monolith.mjs`: 3 interleaved rounds (rotating page×strategy order, fresh
+  profile per run), seed 20261203, encounter at tick 60 of 240, Chromium 158
+  headless SwiftShader, host load1 2.8–5.2 (8 vCPU). Every one of the 18 runs
+  gave core 3572055771 and game checksum 1776545386. Medians [min–max]:
+
+  | ship / strategy | peak GC heap | wasm memory | longest frame | encounter work | GCs | longest single pause |
+  |---|---|---|---|---|---|---|
+  | Gatekeeper overcharge | 250.2 MB | 299.8 MB | 399.6 ms (394.9–500.1) | 646 ms | 1 | 5.3 ms (after the step) |
+  | Gatekeeper partition | 66.2 MB | 83.6 MB | 33.3 ms (28.7–43.7) | 629 ms | 15 | 3.3 ms |
+  | Stopwatch overcharge | 34.2 MB | 48.3 MB | 474.5 ms (469.9–479.4) | 743 ms | 13 | 15.2 ms (145 ms in that frame) |
+  | Stopwatch partition | 26.2 MB | 40.3 MB | 33.3 ms (30.5–38.1) | 639 ms | 10 | 3.6 ms |
+  | Phaser overcharge | 24.4 MB | 40.0 MB | 676.5 ms (655.3–728.9) | 968 ms | 61 stopped | 11.9 ms stopped (347 ms in that frame) |
+  | Phaser partition | 17.6 MB | 27.8 MB | 48.4 ms (41.4–52.2) | 911 ms | 161 stopped | 4.2 ms stopped |
+
+  Findings:
+  - Under Gatekeeper, overcharge has no collector to blame for its long
+    frame, but it grows wasm memory to 300 MB because nothing is reclaimed
+    until the step returns.
+  - The spill ships bound the heap during the same step but make it longer.
+  - Partition is the best overall on every ship: frames stay near 30 ms,
+    with total work similar to overcharge.
+  - Phaser's stopped-phase figures exclude its unexposed marking increments,
+    which the higher work totals include.
+  - The capped-arena `bad_alloc` outcome is GG-027 and is not covered here.
 
 - [x] **GG-023 — Stopwatch.**  
   `COLLECTOR=stopwatch ./build` links the same objects with patched

@@ -206,8 +206,27 @@ try {
   const c0 = await run('Module._jank_gg_sample_count()');
   await sleep(300);
   assert.ok(await run('Module._jank_gg_sample_count()') > c0, 'manual telemetry resumes');
+  // GG-025: both Monolith strategies fold the same world into the same core
+  // and leave the same final game checksum.
+  const monolith = async strategy => {
+    await send('Page.reload', { ignoreCache: true });
+    await until(`typeof Module._jank_gg_debug === 'function' && Module.ctx`, 'monolith boot');
+    await run(`Module._jank_gg_start_monolith(7, 120, ${strategy}, 10)`);
+    await until('Module._jank_gg_debug(10) > 0', 'monolith started');
+    for (let n = 0; n < 2400 && await run('Module._jank_gg_debug(10)') !== 0; n++) await sleep(25);
+    return run(`[Module._jank_gg_debug(11), Module._jank_gg_debug(12), Module._jank_gg_debug(13),
+                 Module.UTF8ToString(Number(Module._jank_gg_checksum()))]`);
+  };
+  const [oc, pa] = [await monolith(1), await monolith(2)];
+  assert.equal(oc[0], 6000, 'overcharge folded all cells');
+  assert.equal(oc[1], 1, 'overcharge is one step');
+  assert.equal(pa[0], 6000, 'partition folded all cells');
+  assert.ok(pa[1] > 1, 'partition spans frames');
+  assert.equal(oc[2], pa[2], 'same Monolith core');
+  assert.equal(oc[3], pa[3], 'same final checksum');
+  console.log(`monolith core ${oc[2]} (overcharge 1 step, partition ${pa[1]} steps), checksum ${oc[3]}`);
   console.log(`attract seed 4242 x 900: checksum ${a1.checksum} (gcs ${a1.gcs} vs disturbed ${a2.gcs}), score ${finalScore}`);
-  console.log('PASS: menu, start, movement, fire, pause/resume, death, restart, checksum, determinism, telemetry, attract.');
+  console.log('PASS: menu, start, movement, fire, pause/resume, death, restart, checksum, determinism, telemetry, attract, monolith.');
   assert.deepEqual(errors, [], 'no console errors');
 } finally {
   ws?.close();

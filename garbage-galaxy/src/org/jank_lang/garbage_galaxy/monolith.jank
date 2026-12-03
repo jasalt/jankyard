@@ -1,0 +1,92 @@
+(ns org.jank-lang.garbage-galaxy.monolith
+  "The Monolith: a deterministic procedural world that is large and
+   temporary, folded into a small retained core.
+
+   Every cell is a fresh persistent structure (tile vector, link maps,
+   strings). Only the core survives: a 32-bit hash, ore count and the
+   brightest cells. Both strategies fold the same cells in the same order into
+   the same core, so the final core checksum is identical:
+
+   - :overcharge builds the whole world as one realized vector in a single
+     step, then folds it. Under the between-frame collector nothing can be
+     reclaimed until that step returns.
+   - :partition generates and folds `batch` cells per step. Only the core is
+     kept between steps (it is reachable from the global state Var), so the
+     between-frame collector can reclaim each finished batch."
+  (:require [org.jank-lang.garbage-galaxy.model :as m]))
+
+(def tiles-per-cell 24)
+(def links-per-cell 4)
+(def top-n 8)
+
+(defn- cell-rng
+  "Each cell has its own seed, derived from the world seed and the cell index,
+   so a cell is the same whichever batch generates it."
+  [seed i]
+  (m/next-rng (bit-and (+ (* seed 2654435761) (* (inc i) 40503)) 4294967295)))
+
+(defn generate-cell [seed i]
+  (let [r0 (cell-rng seed i)
+        [tiles r] (loop [k 0 r r0 acc (transient [])]
+                    (if (= k tiles-per-cell)
+                      [(persistent! acc) r]
+                      (let [r' (m/next-rng r)]
+                        (recur (inc k) r' (conj! acc (m/rng-int r' 16))))))
+        links (mapv (fn [k]
+                      {:to (mod (+ i 1 (* k 7) (m/rng-int r 97)) 100000)
+                       :weight (bit-and (+ r (* k 131)) 255)
+                       :tag (str "L" i "-" k)})
+                    (range links-per-cell))]
+    {:id i
+     :pos [(mod (* i 37) 960) (mod (* i 53) 540)]
+     :tiles tiles
+     :ore (count (filter #(= 15 %) tiles))
+     :energy (reduce + tiles)
+     :links links}))
+
+(defn empty-core [] {:hash 2166136261 :ore 0 :cells 0 :top []})
+
+(defn- fnv [h x]
+  (bit-and (* (bit-xor h (bit-and x 4294967295)) 16777619) 4294967295))
+
+(defn fold-cell [core cell]
+  (let [h (reduce fnv (:hash core) (:tiles cell))
+        h (reduce (fn [h l] (fnv (fnv h (:to l)) (:weight l))) h (:links cell))
+        top (->> (conj (:top core) [(:energy cell) (:id cell)])
+                 (sort-by (fn [[e id]] [(- e) id]))
+                 (take top-n)
+                 vec)]
+    {:hash (fnv h (:energy cell))
+     :ore (+ (:ore core) (:ore cell))
+     :cells (inc (:cells core))
+     :top top}))
+
+(defn core-checksum [core]
+  (reduce fnv (:hash core)
+          (concat [(:ore core) (:cells core)] (mapcat identity (:top core)))))
+
+(defn start [strategy seed cells batch]
+  {:strategy strategy :seed seed :cells cells :batch batch
+   :next 0 :steps 0 :core (empty-core)})
+
+(defn done? [enc] (>= (:next enc) (:cells enc)))
+
+(defn step
+  "Advance the encounter by one simulation step."
+  [enc]
+  (if (done? enc)
+    enc
+    (case (:strategy enc)
+      :overcharge
+      (let [world (into [] (map #(generate-cell (:seed enc) %)) (range (:cells enc)))]
+        (assoc enc
+               :core (reduce fold-cell (:core enc) world)
+               :next (:cells enc)
+               :steps (inc (:steps enc))
+               ;; Proof the whole world was live at once.
+               :world-size (count world)))
+      :partition
+      (let [end (min (:cells enc) (+ (:next enc) (:batch enc)))
+            core (reduce (fn [c i] (fold-cell c (generate-cell (:seed enc) i)))
+                         (:core enc) (range (:next enc) end))]
+        (assoc enc :core core :next end :steps (inc (:steps enc)))))))

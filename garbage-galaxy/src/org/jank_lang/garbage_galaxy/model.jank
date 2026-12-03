@@ -23,7 +23,7 @@
    so the whole simulation stays inside ordinary integer arithmetic."
   (bit-and (+ (* r 1664525) 1013904223) 4294967295))
 
-(defn rand-int [r n]
+(defn rng-int [r n]
   (mod (bit-shift-right r 8) n))
 
 (defn checksum-model [m]
@@ -35,5 +35,9 @@
                      4294967295))]
     (reduce (fn [acc [k v]] (h acc k v))
             (h (h (h (h 0 1 (:frames m)) 2 (:kills m)) 3 (:deaths m)) 4 (:score m))
-            [[5 (:rng m)] [6 (:x (:player m))] [7 (:y (:player m))]
-             [8 (count (:enemies m))] [9 (count (:projectiles m))]])))
+            (cond-> [[5 (:rng m)] [6 (:x (:player m))] [7 (:y (:player m))]
+                     [8 (count (:enemies m))] [9 (count (:projectiles m))]]
+              ;; Only present during a Monolith encounter, so checksums of
+              ;; runs without one are unchanged.
+              (:monolith m) (conj [10 (:next (:monolith m))]
+                                  [11 (:hash (:core (:monolith m)))])))))

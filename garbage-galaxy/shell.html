@@ -10,7 +10,7 @@ with 64-bit memory addressing (Memory64; try Chrome or Firefox, not Safari)
 with 32-bit memory addressing
 #endif
 . Move with WASD, aim and fire with the mouse, dash with Shift, pause with P, restart with Enter. Touch: drag the left half to move, touch the right half to fire, tap the pause icon to pause. · <a href="https://github.com/jasalt/jankyard/tree/master/jankyard/garbage-galaxy">Source</a></p><div id="lab">Attract seed <input id="seed" value="20261203" size="9" inputmode="numeric"> frames <input id="frames" value="1800" size="5" inputmode="numeric">
-<button id="attract">Run attract</button><button id="download">Download telemetry JSON</button></div>
+<button id="attract">Run attract</button><button onclick="Module.ggRequest=1">Monolith: overcharge</button><button onclick="Module.ggRequest=2">Monolith: partition</button><button id="download">Download telemetry JSON</button></div>
 <pre id="log"></pre></main>
 <script>
 var log = document.getElementById('log');

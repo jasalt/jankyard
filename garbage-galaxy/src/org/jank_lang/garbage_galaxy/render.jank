@@ -151,6 +151,26 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
                  (if (< i (- 3 (:deaths s))) magenta dim)))
   (cpp/gg_text (cpp/gg_collector_label) 20 508 14 dim))
 
+(defn draw-monolith!
+  "Monolith status: strategy, cells folded, and the retained core. The
+   rings stand in for the temporary world; they are schematic, sized by
+   progress, not a per-object view of the heap."
+  [enc]
+  (let [done (>= (:next enc) (:cells enc))
+        frac (/ (* 1.0 (:next enc)) (:cells enc))
+        over? (= :overcharge (:strategy enc))
+        color (if over? magenta amber)]
+    (cpp/gg_circle_lines 480 270 (int (+ 30 (* 90 frac))) color)
+    (cpp/gg_circle_lines 480 270 (int (+ 26 (* 70 frac))) dim)
+    (cpp/gg_circle 480 270 (if done 14 8) (if done cyan color))
+    (cpp/gg_rect 330 104 300 8 dim)
+    (cpp/gg_rect 330 104 (int (* 300 frac)) 8 color)
+    (cpp/gg_text (str "MONOLITH " (if over? "OVERCHARGE" "PARTITION")
+                      "  " (:next enc) "/" (:cells enc) " CELLS  "
+                      (:steps enc) (if (= 1 (:steps enc)) " STEP" " STEPS")
+                      (when done (str "  CORE " (:hash (:core enc)))))
+                 330 86 12 color)))
+
 (defn draw-telemetry!
   "Observatory panel (Tab toggles): heap skyline above, frame times below."
   []
@@ -184,7 +204,8 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
             (center-text! "GARBAGE GALAXY" 180 60 cyan)
             (center-text! "RECLAIMER DRONE ONLINE" 260 20 magenta)
             (center-text! "WASD move · mouse aim/fire · SHIFT dash · P pause" 310 20 amber)
-            (center-text! "PRESS ENTER OR CLICK TO START" 350 20 cyan))
+            (center-text! "In play: 1 Monolith overcharge · 2 Monolith partition · TAB telemetry" 334 14 magenta)
+            (center-text! "PRESS ENTER OR CLICK TO START" 364 20 cyan))
     :over (do
             (center-text! "DRONE LOST" 200 50 magenta)
             (center-text! (str "FINAL SCORE " (:score s)) 270 24 amber)
@@ -193,6 +214,7 @@ void gg_gradient(int w, int h, unsigned top, unsigned bottom)
       (doseq [e (:enemies s)] (draw-enemy! e))
       (doseq [pr (:projectiles s)] (draw-projectile! pr))
       (draw-player! (:player s))
+      (when-let [enc (:monolith s)] (draw-monolith! enc))
       (when (= :paused (:mode s))
         (center-text! "PAUSED · P TO RESUME" 240 40 cyan))))
   (draw-hud! s))
