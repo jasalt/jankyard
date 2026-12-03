@@ -15,13 +15,24 @@ extern "C" void jank_load_clojure_core();
 extern "C" void jank_module_set_loaded(char const *);
 extern "C" unsigned alloc_gc_collections() __attribute__((weak));
 extern "C" void alloc_gc_enable() __attribute__((weak));
-extern "C" double alloc_gc_ms(int) __attribute__((weak));
+
+// Pause timing for collections BDWGC starts on its own.
+static double gc_t0, gc_total, gc_max;
+static void on_gc(GC_EventType e) {
+  if (e == GC_EVENT_START) gc_t0 = emscripten_get_now();
+  else if (e == GC_EVENT_END) {
+    auto const ms = emscripten_get_now() - gc_t0;
+    gc_total += ms;
+    gc_max = ms > gc_max ? ms : gc_max;
+  }
+}
 
 static jank_object_ref core(char const *name) { return jank_deref(jank_var_intern_c("clojure.core", name)); }
 
 int main(int argc, char const **argv) {
   GC_init();
   GC_add_roots(&__global_base, &__heap_base);
+  GC_set_on_collection_event(on_gc);
   bool const enabled = argc > 1 && !std::strcmp(argv[1], "bdwgc");
   if (!enabled) GC_disable();
   if (argc > 1 && !std::strcmp(argv[1], "async")) {
@@ -48,7 +59,7 @@ int main(int argc, char const **argv) {
                 argc > 1 ? argv[1] : "off", n, count, digits, expected, ok ? "OK" : "WRONG",
                 emscripten_get_now() - t0, GC_get_heap_size() >> 20,
                 alloc_gc_collections ? alloc_gc_collections() : (unsigned)GC_get_gc_no(),
-                alloc_gc_ms ? alloc_gc_ms(0) : 0.0, alloc_gc_ms ? alloc_gc_ms(1) : 0.0);
+                gc_total, gc_max);
     return ok ? 0 : 1;
   });
 }

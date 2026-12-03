@@ -51,6 +51,9 @@ namespace
    * constants), which is registered as a root. */
   void collect_if_needed()
   {
+#ifdef SPILL_MAIN
+    return; /* BDWGC collects on its own */
+#endif
     if(GC_get_bytes_since_gc() < GC_THRESHOLD)
     {
       return;
@@ -64,6 +67,27 @@ namespace
     gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
     ++gcs;
   }
+
+#ifdef SPILL_MAIN
+  /* MAIN=spill: Binaryen --spill-pointers stores live pointer locals on the C
+   * stack around every call, so BDWGC may collect at any allocation, also
+   * inside frame!. Time its pauses for jank_gc_stats. */
+  double gc_t0{};
+  void GC_CALLBACK on_gc(GC_EventType e)
+  {
+    if(e == GC_EVENT_START)
+    {
+      gc_t0 = emscripten_get_now();
+    }
+    else if(e == GC_EVENT_END)
+    {
+      auto const dt{ emscripten_get_now() - gc_t0 };
+      gc_ms += dt;
+      gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
+      ++gcs;
+    }
+  }
+#endif
 
 #ifdef DESKTOP_MAIN
   /* -main is suspended inside WindowShouldClose, so its wasm locals hold live
@@ -220,7 +244,11 @@ int main(int argc, char const **argv)
   GC_init();
   GC_set_warn_proc(quiet_warn);
   GC_add_roots(&__global_base, &__heap_base);
+#ifdef SPILL_MAIN
+  GC_set_on_collection_event(on_gc);
+#else
   GC_disable();
+#endif
   return jank_init_static(argc, argv, true, [](int const argc, char const **argv) {
     jank_load_clojure_core();
     jank_module_set_loaded("clojure.core");

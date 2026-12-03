@@ -1,0 +1,107 @@
+# Binaryen --spill-pointers for wasm64 and --memory64-lowering. Against main ec93a4a (2026-12-03).
+# git apply in a Binaryen checkout, build wasm-opt, point EM_BINARYEN_ROOT at it.
+diff --git a/src/abi/stack.h b/src/abi/stack.h
+index ae488e8..f0cefd1 100644
+--- a/src/abi/stack.h
++++ b/src/abi/stack.h
+@@ -18,6 +18,7 @@
+ #define wasm_abi_stack_h
+ 
+ #include "asmjs/shared-constants.h"
++#include "ir/abstract.h"
+ #include "ir/find_all.h"
+ #include "ir/global-utils.h"
+ #include "shared-constants.h"
+@@ -47,30 +48,27 @@ getStackSpace(Index local, Function* func, Index size, Module& wasm) {
+   }
+   // align the size
+   size = stackAlign(size);
+-  auto pointerType =
+-    !wasm.memories.empty() ? wasm.memories[0]->addressType : Type::i32;
++  // Use the stack pointer's own type: after --memory64-lowering the memory
++  // index is i32 while pointers (and __stack_pointer) stay i64.
++  auto pointerType = stackPointer->type;
+   // TODO: find existing stack usage, and add on top of that - carefully
+   Builder builder(wasm);
+   auto* block = builder.makeBlock();
+   // TODO: add stack max check
+   Expression* added;
+-  if (pointerType == Type::i32) {
+-    // The stack goes downward in the LLVM wasm backend.
+-    added =
+-      builder.makeBinary(SubInt32,
+-                         builder.makeGlobalGet(stackPointer->name, pointerType),
+-                         builder.makeConst(int32_t(size)));
+-  } else {
+-    WASM_UNREACHABLE("unhandled pointerType");
+-  }
++  // The stack goes downward in the LLVM wasm backend.
++  added = builder.makeBinary(
++    Abstract::getBinary(pointerType, Abstract::Sub),
++    builder.makeGlobalGet(stackPointer->name, pointerType),
++    builder.makeConstPtr(size, pointerType));
+   block->list.push_back(builder.makeGlobalSet(
+     stackPointer->name, builder.makeLocalTee(local, added, pointerType)));
+   auto makeStackRestore = [&]() {
+     return builder.makeGlobalSet(
+       stackPointer->name,
+-      builder.makeBinary(AddInt32,
++      builder.makeBinary(Abstract::getBinary(pointerType, Abstract::Add),
+                          builder.makeLocalGet(local, pointerType),
+-                         builder.makeConst(int32_t(size))));
++                         builder.makeConstPtr(size, pointerType)));
+   };
+   // add stack restores to the returns
+   FindAllPointers<Return> finder(func->body);
+diff --git a/src/passes/SpillPointers.cpp b/src/passes/SpillPointers.cpp
+index 854f927..f5a29ef 100644
+--- a/src/passes/SpillPointers.cpp
++++ b/src/passes/SpillPointers.cpp
+@@ -131,7 +131,9 @@ struct SpillPointers
+   // main entry point
+ 
+   void doWalkFunction(Function* func) {
+-    LocalizePointerOperands(getModule()->memories[0]->addressType)
++    auto* sp = getStackPointerGlobal(*getModule());
++    LocalizePointerOperands(sp ? sp->type
++                               : getModule()->memories[0]->addressType)
+       .walkFunctionInModule(func, getModule());
+     Super::doWalkFunction(func);
+     spillPointers();
+@@ -143,7 +145,10 @@ struct SpillPointers
+   Type pointerType;
+ 
+   void spillPointers() {
+-    pointerType = getModule()->memories[0]->addressType;
++    // Pointers have the stack pointer's type; the memory index may be
++    // narrower after --memory64-lowering.
++    auto* sp = getStackPointerGlobal(*getModule());
++    pointerType = sp ? sp->type : getModule()->memories[0]->addressType;
+ 
+     // we only care about possible pointers
+     auto* func = getFunction();
+@@ -217,6 +222,15 @@ struct SpillPointers
+     }
+   }
+ 
++  // Spill-area address for the memory's index type (i32 after lowering).
++  Expression* address(Expression* ptr) {
++    auto memType = getModule()->memories[0]->addressType;
++    if (pointerType == Type::i64 && memType == Type::i32) {
++      return Builder(*getModule()).makeUnary(WrapInt64, ptr);
++    }
++    return ptr;
++  }
++
+   void spillPointersAroundCall(Expression** origin,
+                                std::vector<Index>& toSpill,
+                                Index spillLocal,
+@@ -267,7 +281,7 @@ struct SpillPointers
+         builder.makeStore(pointerType.getByteSize(),
+                           pointerMap[index],
+                           pointerType.getByteSize(),
+-                          builder.makeLocalGet(spillLocal, pointerType),
++                          address(builder.makeLocalGet(spillLocal, pointerType)),
+                           builder.makeLocalGet(index, pointerType),
+                           pointerType,
+                           getModule()->memories[0]->name));

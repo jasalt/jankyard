@@ -65,6 +65,8 @@ This gives correct roots only at points where every live jank frame is suspended
 
 **Allocation-time collection:** wrapping the `GC_malloc` family with the same Asyncify scan collects correctly *inside* running AOT `clojure.core` code (2/2 runs, 51 collections, peak heap 802 → 314 MiB), where plain BDWGC crashes 3/3. Limits: Asyncify alone costs ~1.7× runtime and ~2× wasm size, and stop-the-world pauses reached 333 ms. See the [probe](../../../../jank-flappy-wasm/probes/#collecting-inside-running-jank-code).
 
+**Binaryen `--spill-pointers`** does the same without Asyncify once patched for wasm64 and lowered memory ([28-line patch](../../../../jank-flappy-wasm/probes/binaryen-spill-pointers-wasm64.patch)). Plain BDWGC then collected correctly inside `clojure.core` (9/9; without the pass 3/3 crash), at 3–10% runtime cost and 1.22 vs 0.92 MB gzipped wasm. The flappy-bird game passed 7/7 with collection inside `frame!` (`MAIN=spill`); without the pass it failed 4/4 at init. Limits: it over-retains (stale spill slots failed the integration release checks), it doesn't cover thrown values, and pauses are still full marks (up to 280 ms in the stress probe, 16.5 ms in the game). See the [probe](../../../../jank-flappy-wasm/probes/#binaryen---spill-pointers).
+
 ## Which references need roots?
 
 WasmGC traces engine-managed references; BDWGC scans registered linear memory. Neither treats an i64 in a WasmGC struct as an edge into the Jank heap. The [two-module Node probe](../../../../jank-flappy-wasm/probes/) uses real Jank C API values:

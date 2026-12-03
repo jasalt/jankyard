@@ -37,22 +37,56 @@ The GC heap was flat within each run. The wasm build leaks like desktop ([upstre
 
 ## Collecting inside running Jank code
 
-[`alloc-stress.cpp`](alloc-stress.cpp) runs `(count (into #{} (map str (range n))))` and then sums the string lengths, all in AOT `clojure.core`, so the live set is held only by wasm locals and the C stack while it runs. [`alloc-gc.cpp`](alloc-gc.cpp) wraps the `GC_malloc` family (`-Wl,--wrap=...`). After 16 MiB of allocation it uses Asyncify's `emscripten_scan_registers` to spill locals and collects with them as extra roots (shifted double copy, as in `MAIN=desktop`). Lowered memory, Node 24, n = 500,000 (n = 200,000 for `bdwgc`, which crashes either way):
+[`alloc-stress.cpp`](alloc-stress.cpp) runs `(count (into #{} (map str (range n))))` and then sums the string lengths, all in AOT `clojure.core`, so the live set is held only by wasm locals and the C stack while it runs. Pauses are timed with `GC_set_on_collection_event`. Lowered memory, Node 24, n = 500,000 (n = 200,000 for `bdwgc`, which crashes either way):
 
 | Build / mode | Result | Time | Peak heap | Collections | GC total / max pause |
 |---|---|---:|---:|---:|---:|
-| plain, `off` (no collection) | correct, 4/4 | 1.8–2.3 s | 802 MiB | 0 | — |
+| plain, `off` (no collection) | correct, 4/4 | 1.8–2.6 s | 802 MiB | 0 | — |
 | plain, `bdwgc` (collector enabled, no local scan) | `null function or function signature mismatch`, 3/3 | — | — | — | — |
 | Asyncify, `off` | correct, 5/5 | 3.2–4.0 s | 802 MiB | 0 | — |
-| Asyncify, `async` | correct, 2/2 | 11.1–12.0 s | 314 MiB | 51 | 7.8–8.4 s / 300–333 ms |
+| Asyncify, `async` | correct, 5/5 | 10.9–12.0 s | 314 MiB | 51 | 7.6–8.4 s / 290–360 ms |
+| `--spill-pointers`, `off` | correct, 6/6 | 2.0–2.8 s | 802 MiB | 0 | — |
+| `--spill-pointers`, `bdwgc` | correct, 9/9 | 5.2–6.9 s | 275 MiB | 50 | 3.5–4.4 s / 190–280 ms |
 
-So allocation-time collection can work on wasm without compiler changes, but these hard limits remain:
+`bdwgc` crashing in the plain build is the negative control: BDWGC alone doesn't see wasm locals. Interpreting the crash as a collected object's vtable being reused is an inference.
 
-- **Asyncify costs about 1.7× before any collection** (3 interleaved pairs at load < 1: 1.84–1.87 s vs 3.18–3.23 s). It also nearly doubles the wasm size (9.0 vs 4.8 MB).
-- **Pauses are full stop-the-world marks** and grow with the live heap, up to 333 ms here. A single game frame cannot hide that. Incremental marking needs a write barrier, and BDWGC's `DEFAULT_VDB` does not provide one on wasm.
-- **Collection only happens at allocations.** It cannot interrupt a loop that doesn't allocate, and every caller of a wrapped allocator becomes an Asyncify unwind point.
+### Asyncify scan at allocation
 
-`bdwgc` crashing is the expected negative control: BDWGC alone doesn't see wasm locals. Interpreting the crash as a collected object's vtable being reused is an inference. The flappy-bird game avoids all of this by collecting between frames, where live data hangs off roots it registers.
+[`alloc-gc.cpp`](alloc-gc.cpp) wraps the `GC_malloc` family (`-Wl,--wrap=...`). After 16 MiB of allocation it uses Asyncify's `emscripten_scan_registers` to spill locals and collects with them as extra roots (shifted double copy, as in `MAIN=desktop`). It works without compiler changes, but Asyncify costs about 1.7× before any collection (3 interleaved pairs at load < 1: 1.84–1.87 s vs 3.18–3.23 s) and nearly doubles the wasm (9.0 vs 4.8 MB). Every caller of a wrapped allocator becomes an unwind point.
+
+### Binaryen `--spill-pointers`
+
+The pass stores every live pointer-typed local to a shadow-stack frame around each call, so plain BDWGC finds them when it scans the C stack. No Asyncify, no allocator wrapper: `GC_enable` and let BDWGC collect when it wants.
+
+Stock Binaryen cannot do this for jank:
+
+- **Memory64:** `getStackSpace` handles only an i32 stack pointer (`WASM_UNREACHABLE("unhandled pointerType")`). Seen with Binaryen 133 and still present on `main` (`ec93a4a`, 2026-12-03).
+- **Lowered memory:** the pass takes the pointer type from `memories[0]->addressType`. Emscripten runs `--memory64-lowering` before `BINARYEN_EXTRA_PASSES`, so it would spill i32 locals while jank's references are i64.
+- **Names:** it finds `__stack_pointer` by name only, so the link needs `--profiling-funcs` (`Fatal: getStackSpace: failed to find the stack pointer` otherwise). Pass `--strip-debug` after it.
+
+[`binaryen-spill-pointers-wasm64.patch`](binaryen-spill-pointers-wasm64.patch) (28 lines, against `main`) takes the pointer type from `__stack_pointer`, builds the i64 frame arithmetic, and wraps the spill address to i32 when memory was lowered. `main` also has [#9432](https://github.com/WebAssembly/binaryen/pull/9432), which fixes [#9307](https://github.com/WebAssembly/binaryen/issues/9307): earlier call operands waiting on the value stack weren't spilled. That is the same `(f (alloc) (collect))` shape as our [nested-operand probe](../../vector-feedback/web/wasm/integration/README.md). An earlier build of the patch on Binaryen 133 also passed the stress probe.
+
+```sh
+git -C binaryen apply $PWD/probes/binaryen-spill-pointers-wasm64.patch
+cmake -G Ninja -S binaryen -B binaryen/build -DBUILD_TESTS=OFF && ninja -C binaryen/build wasm-opt
+mkdir -p broot && ln -s $PWD/binaryen/build/bin broot/bin   # other tools: link in the stock ones
+EM_BINARYEN_ROOT=$PWD/broot em++ ... --profiling-funcs -sBINARYEN_EXTRA_PASSES=--spill-pointers,-O2,--strip-debug
+```
+
+Measured (Node 24, 3 interleaved rounds, host load 1–3.9):
+
+- **Correct** in both native Memory64 and lowered builds, with collections inside `clojure.core`.
+- **Cost without collecting:** 3–10% over plain (vs ~70% for Asyncify).
+- **Size:** 9.2 MB wasm, 1.22 MB gzipped, against 4.8 / 0.92 MB plain and 8.9 / 1.74 MB for Asyncify. Without the `-O2` after the pass it was 10.1 / 1.99 MB.
+- **Pauses** are still full stop-the-world marks of the live heap, up to 280 ms here.
+
+Limits that remain:
+
+- **Conservative and over-retaining.** In the [integration probe](../../vector-feedback/web/wasm/integration/README.md) the pass kept unrooted arguments and nested temporaries alive (the omit-slot, native-unrooted and nested cases that fail without roots all passed). The release checks then failed (`finalized=5`, expected 7 or 15): stale spill slots keep dead values alive until overwritten.
+- **Not thrown values.** `catch-value` and `finally-in-flight` still lost the value (`finalized=6`). With the exception-storage roots linked as well, `catch-value` passed, while `finally-in-flight` failed its release check (`finalized=4`), again over-retention.
+- **Every i64 local is a candidate**, including plain integers and doubles' bit patterns, so more spill stores than a pointer-precise compiler would emit.
+- **Collection only at allocations** and no incremental marking (BDWGC's `DEFAULT_VDB` has no write barrier on wasm).
+- **Patched toolchain.** Needs a rebuilt `wasm-opt`. Not offered upstream from here.
 
 ## Compatibility checks
 

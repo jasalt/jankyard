@@ -124,6 +124,14 @@ em++ "${jf[@]}" -I"$rl" -c "$e/flappy_bird/web.cpp" -o "$t/app_web.o"
 main=() link=(-Wl,--wrap=IsKeyDown -Wl,--wrap=IsKeyPressed) out=index.html
 if [[ ${MAIN:-} == desktop ]]; then
   main=(-DDESKTOP_MAIN) link+=(-sASYNCIFY -sASYNCIFY_STACK_SIZE=1MB -Wl,--wrap=WindowShouldClose) out=desktop-main.html
+elif [[ ${MAIN:-} == spill ]]; then
+  # Experimental: BDWGC collects at any allocation, also inside frame!. Binaryen's
+  # --spill-pointers (needs probes/binaryen-spill-pointers-wasm64.patch, via
+  # EM_BINARYEN_ROOT) keeps live pointer locals on the scanned C stack.
+  main=(-DSPILL_MAIN) out=spill-main.html
+  # --spill-pointers finds __stack_pointer by name; --strip-debug only after it.
+  link+=(--profiling-funcs)
+  [[ -n ${NOSPILL:-} ]] || link+=(-sBINARYEN_EXTRA_PASSES=--spill-pointers,-O2,--strip-debug) # NOSPILL=1: negative control
 fi
 pack=(-sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0)
 if [[ $MEMORY == lowered ]]; then

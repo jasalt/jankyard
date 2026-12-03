@@ -38,7 +38,7 @@ Two facts about BDWGC on Emscripten decide this:
 
 What was tried instead:
 
-- binaryen `--spill-pointers` aborts on memory64 (`getStackSpace: failed to find the stack pointer`, then `unhandled pointerType`).
+- Binaryen `--spill-pointers` aborts on memory64 (`getStackSpace: failed to find the stack pointer`, then `unhandled pointerType`). With a [small Binaryen patch](probes/#binaryen---spill-pointers) it works; see [`MAIN=spill`](#build-option-collecting-inside-frame-with---spill-pointers).
 - An ASYNCIFY BDWGC build, which scans registers through `emscripten_scan_registers`, links but makes no progress for 20+ minutes on a 10-line probe. Asyncify scanning itself works on wasm64, but BDWGC's hook misses about half of the pointers because of an [alignment mismatch](../vector-feedback/web/wasm/collector/README.md#asyncify-local-scanning-on-wasm64). The [build option](#build-option-the-examples-own--main) uses it with a fix, but only at safe points.
 - JSPI (`-sJSPI`) is no substitute. Emscripten 6.0.9's `emscripten_scan_registers` reads Asyncify's unwind buffer, which JSPI never fills, so the callback gets an empty or bogus range (`[0, 0)` on wasm32). On wasm64 it fails with a `NaN` to `BigInt` `RangeError`. JSPI suspends the wasm stack inside the engine, where linear-memory scanning can't reach it.
 
@@ -91,6 +91,22 @@ Measured with native Memory64 before switching the default to lowered memory (ho
 
 The one `MAIN=desktop` failure timed out waiting for the second P to resume the game; 25 later runs passed. Its cause was not found. Several `MAIN=desktop` runs had one 33 ms frame, which has also been seen in the default build under load.
 
+## Build option: collecting inside `frame!` with `--spill-pointers`
+
+`MAIN=spill ./build` writes `spill-main.html`. It uses the same `web.jank` driver, but BDWGC stays enabled and collects whenever it decides to, including in the middle of `frame!`. The link runs Binaryen's `--spill-pointers`, which needs the [wasm64 patch](probes/#binaryen---spill-pointers) and `EM_BINARYEN_ROOT` pointing at the patched `wasm-opt`. `NOSPILL=1` builds the same page without the pass as a negative control.
+
+Chromium 153, lowered memory, host load 0.3–1.8:
+
+| | default | `MAIN=spill` | `MAIN=spill NOSPILL=1` |
+|---|---|---|---|
+| full test | passes | 7 of 7 (16 of 16 counting earlier link variants) | 0 of 4: init fails, ``Invalid call to `persistent_vector_sequence` with `1` args`` |
+| page | 6.9 MB (1.49 MB gz) | 12.9 MB (2.04 MB gz) | 8.2 MB (1.63 MB gz) |
+| start → menu | 0.44–0.58 s | 0.88–0.90 s | — |
+| heap / collections over the test | 52.6 MB / 10 | 27.5 MB / 25 | — |
+| GC avg / max | 3.0 / 4.1–4.3 ms | 3.0–3.8 / 9.9–16.5 ms | — |
+
+The fps and slowest frame matched (60.2 fps, 16.8 ms). The spill build collects at any allocation, so it also covers a long single-frame computation, which the default can't. The costs are a bigger, slower-starting page, and pauses that land inside a frame. The 16.5 ms pause would take a whole frame by itself. Not shipped: it needs a patched toolchain, and it is conservative (see the probe's over-retention limits).
+
 ## Measured (Chromium 153, headless SwiftShader, this machine)
 
 | | value |
@@ -118,6 +134,7 @@ node test.mjs /path/to/chromium
 TOUCH=1 node test.mjs /path/to/chromium   # tap New game, fly by touch, tap after a crash
 GC_THRESHOLD=0 ./build && node test.mjs /path/to/chromium   # stress: collect every frame
 MAIN=desktop ./build && PAGE=desktop-main.html node test.mjs /path/to/chromium  # the example's own -main
+EM_BINARYEN_ROOT=... MAIN=spill ./build && PAGE=spill-main.html node test.mjs /path/to/chromium  # GC inside frame!
 ```
 
 [`test.mjs`](test.mjs) opens `index.html` over `file://` and drives it only with real CDP mouse and key events:
