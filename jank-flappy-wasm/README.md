@@ -56,7 +56,9 @@ The between-frame policy is a real limitation. A long computation in a single fr
 
 ## Browser target without the Memory64 feature
 
-`MEMORY=lowered ./build` keeps the same wasm64 C++ object layout, 8-byte NaN-boxed references and patched BDWGC. At final link Emscripten `-sMEMORY64=2` applies Binaryen's `--memory64-lowering` and `--table64-lowering`. This sidesteps the [upstream wasm32 `oref` blocker](../docs/upstream-issues/2026-12-02-jank-wasm32-oref-pointer-width/) without changing Jank. It is **not** a wasm32 C++ build or an engine-managed heap. This is the default `./build` and produces the self-contained `index.html`. `MEMORY=native64 ./build` keeps the original addressing in `target/index-native64.html`. For separate HTML, JS and wasm files (e.g. to inspect the module), use:
+`MEMORY=lowered ./build` keeps the same wasm64 C++ object layout, 8-byte NaN-boxed references and patched BDWGC. At final link Emscripten `-sMEMORY64=2` applies Binaryen's `--memory64-lowering` and `--table64-lowering`. This sidesteps the [upstream wasm32 `oref` blocker](../docs/upstream-issues/2026-12-02-jank-wasm32-oref-pointer-width/) without changing Jank. It is **not** a wasm32 C++ build or an engine-managed heap. This is the default `./build` and produces the self-contained `index.html`. `MEMORY=native64 ./build` keeps the original addressing in `target/index-native64.html`. To get the exact pre-switch page without rebuilding, download the [native Memory64 `index.html`](https://raw.githubusercontent.com/jasalt/jankyard/260996cb3b1ca9724954161f289172e6c7dbd10b/jank-flappy-wasm/index.html) from [commit `260996c`](https://github.com/jasalt/jankyard/commit/260996cb3b1ca9724954161f289172e6c7dbd10b).
+
+For separate HTML, JS and wasm files (e.g. to inspect the module), use:
 
 ```sh
 SPLIT=1 ./build
