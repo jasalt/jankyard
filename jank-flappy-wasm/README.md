@@ -40,6 +40,7 @@ What was tried instead:
 
 - binaryen `--spill-pointers` aborts on memory64 (`getStackSpace: failed to find the stack pointer`, then `unhandled pointerType`).
 - An ASYNCIFY BDWGC build, which scans registers through `emscripten_scan_registers`, links but makes no progress for 20+ minutes on a 10-line probe.
+- JSPI (`-sJSPI`) is no substitute. Emscripten 6.0.9's `emscripten_scan_registers` reads Asyncify's unwind buffer, which JSPI never fills, so the callback gets an empty or bogus range (`[0, 0)` on wasm32). On wasm64 it fails with a `NaN` to `BigInt` `RangeError`. JSPI suspends the wasm stack inside the engine, where linear-memory scanning can't reach it.
 
 What a collection costs is marking the live heap; sweeping is under 1 ms. Most of that live heap was `clojure.core`'s Var metadata. The static runtime realizes it with `read-string` the first time `refer` checks `:private`, and that keeps a source-position map on every nested form ([upstream draft](../docs/upstream-issues/2026-12-02-jank-aot-var-metadata-size/)).
 
