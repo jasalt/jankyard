@@ -41,14 +41,14 @@ The GC heap was flat within each run. The wasm build leaks like desktop ([upstre
 
 | Build / mode | Result | Time | Peak heap | Collections | GC total / max pause |
 |---|---|---:|---:|---:|---:|
-| plain, `off` (no collection) | correct, 1/1 | 2.3 s | 802 MiB | 0 | — |
+| plain, `off` (no collection) | correct, 4/4 | 1.8–2.3 s | 802 MiB | 0 | — |
 | plain, `bdwgc` (collector enabled, no local scan) | `null function or function signature mismatch`, 3/3 | — | — | — | — |
-| Asyncify, `off` | correct, 2/2 | 3.6–4.0 s | 802 MiB | 0 | — |
+| Asyncify, `off` | correct, 5/5 | 3.2–4.0 s | 802 MiB | 0 | — |
 | Asyncify, `async` | correct, 2/2 | 11.1–12.0 s | 314 MiB | 51 | 7.8–8.4 s / 300–333 ms |
 
 So allocation-time collection can work on wasm without compiler changes, but these hard limits remain:
 
-- **Asyncify costs about 1.6–1.7× before any collection.** It also nearly doubles the wasm size (9.0 vs 4.8 MB).
+- **Asyncify costs about 1.7× before any collection** (3 interleaved pairs at load < 1: 1.84–1.87 s vs 3.18–3.23 s). It also nearly doubles the wasm size (9.0 vs 4.8 MB).
 - **Pauses are full stop-the-world marks** and grow with the live heap, up to 333 ms here. A single game frame cannot hide that. Incremental marking needs a write barrier, and BDWGC's `DEFAULT_VDB` does not provide one on wasm.
 - **Collection only happens at allocations.** It cannot interrupt a loop that doesn't allocate, and every caller of a wrapped allocator becomes an Asyncify unwind point.
 
