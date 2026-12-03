@@ -71,7 +71,8 @@ rlf=(-DPLATFORM_WEB -DGRAPHICS_API_OPENGL_ES2 -DSUPPORT_MODULE_RMODELS=0 -DSUPPO
 # Cached compile jobs: "object<TAB>flags-array-name<TAB>source", run in parallel.
 jobs=$t/jobs.tsv
 : >"$jobs"
-job() { [[ -f $o/$1.o ]] || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$jobs"; }
+# -s: an interrupted compile can leave an empty object; treat it as missing.
+job() { [[ -s $o/$1.o ]] || printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$jobs"; }
 while read -r s; do job "rt_$(tr / _ <<<"${s%.cpp}")" jf "$rt/$s"; done <runtime-sources.txt
 for s in ScopeGuard SharedMutex concurrency/CacheLocality synchronization/ParkingLot \
   synchronization/SanitizeThread lang/SafeAssert lang/ToAscii system/ThreadId system/AtFork \
@@ -102,8 +103,10 @@ job clojure_core jf "$t/core.cpp"
 run_job() {
   local flags=() n
   for n in $2; do local -n a=$n; flags+=("${a[@]}"); done
-  if [[ $3 == *.c ]]; then emcc -m64 -O2 "${flags[@]}" -c "$3" -o "$o/$1.o"
-  else em++ "${flags[@]}" -c "$3" -o "$o/$1.o"; fi
+  # Compile to a temporary name and rename on success, so a killed or failed
+  # compile never leaves a cache entry that later builds would trust.
+  if [[ $3 == *.c ]]; then emcc -m64 -O2 "${flags[@]}" -c "$3" -o "$o/$1.o.tmp"
+  else em++ "${flags[@]}" -c "$3" -o "$o/$1.o.tmp"; fi && mv "$o/$1.o.tmp" "$o/$1.o"
 }
 export -f run_job
 export o
