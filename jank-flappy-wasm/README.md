@@ -1,6 +1,6 @@
 # Jank's own flappy-bird example on wasm64, with the full runtime
 
-The source file of [`jank/example/gui/flappy-bird`](https://github.com/jank-lang/jank/blob/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank) is compiled **byte-for-byte unmodified**; the build copies it from `$JANK_SRC` and checks it with `cmp`. Its game functions run as written, using persistent maps and vectors, `update-in`, `reduce`/`reduced`, `volatile!`, destructuring, `def` at runtime and raygui. Only `-main`'s blocking loop is replaced, by a small browser driver ([`web.jank`](src/org/jank_lang/example/flappy_bird/web.jank)) that calls the same `start-game`, `step-frame` and `draw-frame!` once per animation frame.
+The source file of [`jank/example/gui/flappy-bird`](https://github.com/jank-lang/jank/blob/15a4be957ebe655fd2ef1b9cc1c8221798c94fdd/example/gui/flappy-bird/src/org/jank_lang/example/flappy_bird.jank) is compiled **byte-for-byte unmodified**; the build copies it from `$JANK_SRC` and checks it with `cmp`. Its game functions run as written, using persistent maps and vectors, `update-in`, `reduce`/`reduced`, `volatile!`, destructuring, `def` at runtime and raygui. Only `-main`'s blocking loop is replaced, by a small browser driver ([`web.jank`](src/org/jank_lang/example/flappy_bird/web.jank)) that calls the same `start-game`, `step-frame` and `draw-frame!` once per animation frame. A [build option](#build-option-the-examples-own--main) runs the example's own `-main` instead, at the cost of a page twice the size.
 
 **[Live demo](https://janky-bird-wasm.pages.dev)** · [`index.html`](index.html) is self-contained (6.6 MB, 1.47 MB gzipped) and opens from `file://` in a browser with WebAssembly memory64 and WebGL. **Safari does not support [WebAssembly Memory64](https://caniuse.com/wf-wasm-memory64)** (nor do other iOS browsers, which use WebKit); use Chrome or Firefox. The page shows this note, with [`safari-fail.webp`](safari-fail.webp), when it detects Safari; deploy that image next to `index.html`. Click "New game"; Space flaps, P pauses, ENTER after a crash returns to the menu.
 
@@ -27,7 +27,7 @@ On the desktop, `-main` blocks in `(while (cpp/! (cpp/WindowShouldClose)) …)`.
 
 `init!` also trims every Var's metadata to `:dynamic`, `:private` and `:macro`. Docstrings, arglists and source positions are dropped; nothing in this build reads them, as there is no REPL or `eval`. The reason is [below](#garbage-collection-what-is-rooted-and-why-it-is-safe).
 
-Not exercised: `-main` itself and the `(comment (future …))` block. Threads, `eval`, the REPL and the JIT are unavailable: `context_static.cpp` throws for `eval`/`compile`, and the collector is built without threads.
+Not exercised in the default build: `-main` itself (see the [build option](#build-option-the-examples-own--main)) and the `(comment (future …))` block. Threads, `eval`, the REPL and the JIT are unavailable: `context_static.cpp` throws for `eval`/`compile`, and the collector is built without threads.
 
 ## Garbage collection: what is rooted, and why it is safe
 
@@ -39,7 +39,7 @@ Two facts about BDWGC on Emscripten decide this:
 What was tried instead:
 
 - binaryen `--spill-pointers` aborts on memory64 (`getStackSpace: failed to find the stack pointer`, then `unhandled pointerType`).
-- An ASYNCIFY BDWGC build, which scans registers through `emscripten_scan_registers`, links but makes no progress for 20+ minutes on a 10-line probe.
+- An ASYNCIFY BDWGC build, which scans registers through `emscripten_scan_registers`, links but makes no progress for 20+ minutes on a 10-line probe. Asyncify scanning itself works on wasm64, but BDWGC's hook misses about half of the pointers because of an [alignment mismatch](../vector-feedback/web/wasm/collector/README.md#asyncify-local-scanning-on-wasm64). The [build option](#build-option-the-examples-own--main) uses it with a fix, but only at safe points.
 - JSPI (`-sJSPI`) is no substitute. Emscripten 6.0.9's `emscripten_scan_registers` reads Asyncify's unwind buffer, which JSPI never fills, so the callback gets an empty or bogus range (`[0, 0)` on wasm32). On wasm64 it fails with a `NaN` to `BigInt` `RangeError`. JSPI suspends the wasm stack inside the engine, where linear-memory scanning can't reach it.
 
 What a collection costs is marking the live heap; sweeping is under 1 ms. Most of that live heap was `clojure.core`'s Var metadata. The static runtime realizes it with `read-string` the first time `refer` checks `:private`, and that keeps a source-position map on every nested form ([upstream draft](../docs/upstream-issues/2026-12-02-jank-aot-var-metadata-size/)).
@@ -53,6 +53,26 @@ What a collection costs is marking the live heap; sweeping is under 1 ms. Most o
 The middle row is the value-preserving fix proposed upstream, done from Jank code. On wasm it backfires: the rebuilt maps outlive the old ones in the 16 MiB between collections, and the result is more scattered. In a desktop AOT binary the same code shrinks reachable objects from 11.1 to 4.4 MiB, so it belongs in the runtime, not in an embedding.
 
 The between-frame policy is a real limitation. A long computation in a single frame can only grow the heap, and an embedding has to know its safe points. It is not the general solution desktop jank has.
+
+## Build option: the example's own `-main`
+
+`MAIN=desktop ./build` writes `desktop-main.html`, which runs the example's own blocking `-main` through `(apply -main args)`, as jank's generated `main` does. `web.jank` is still loaded, but only for `minimize-var-meta!`; its `init!` and `frame!` are unused.
+
+- **Yielding:** the page is linked with `-sASYNCIFY` and `--wrap=WindowShouldClose`. Each time `-main`'s loop checks `WindowShouldClose`, the wrapper suspends the whole wasm stack until the next animation frame, then returns false. (raylib's own web version yields with `emscripten_sleep(12)`, a timer; that also worked, but showed 58–59 game frames per 60 rAF frames.) `SetTargetFPS` now runs; `CloseWindow` is still never reached, because the loop never ends.
+- **Collecting:** `-main`'s locals are live while it is suspended, so the wrapper collects through `emscripten_scan_registers`. The spilled locals need a [4-byte-shifted second copy](../vector-feedback/web/wasm/collector/README.md#asyncify-local-scanning-on-wasm64) to be seen by BDWGC.
+
+Measured on the same machine (host load 1.5–5, 3–14 runs each):
+
+| | default (`web.jank` split) | `MAIN=desktop` |
+|---|---|---|
+| page | 6.6 MB (1.47 MB gzipped) | 12.1 MB (2.67 MB gzipped) |
+| start → menu | 0.55–0.65 s | 1.16–1.34 s |
+| frame rate / game frames per second | 60.2 / 60 | 60.1–60.3 / 60.0 |
+| GC, 10 collections, avg / max | 2.5–3.6 / 3.8–5.9 ms | 3.9–4.8 / 5.6–9.6 ms |
+| stress `GC_THRESHOLD=0` | ~540 collections, 3.3–4.1 ms avg | ~530 collections, 3.1–3.7 ms avg |
+| full test passes | 10 of 10 | 26 of 27 |
+
+The one `MAIN=desktop` failure timed out waiting for the second P to resume the game; 25 later runs passed. Its cause was not found. Several `MAIN=desktop` runs had one 33 ms frame, which has also been seen in the default build under load.
 
 ## Measured (Chromium 153, headless SwiftShader, this machine)
 
@@ -79,6 +99,7 @@ export GC_LIB=/path/to/wasm64-build/libgc.a EM_CACHE=/path/to/writable/emcache
 ./build                         # first run fetches the pins and compiles ~170 objects
 node test.mjs /path/to/chromium
 GC_THRESHOLD=0 ./build && node test.mjs /path/to/chromium   # stress: collect every frame
+MAIN=desktop ./build && PAGE=desktop-main.html node test.mjs /path/to/chromium  # the example's own -main
 ```
 
 [`test.mjs`](test.mjs) opens `index.html` over `file://` and drives it only with real CDP mouse and key events:

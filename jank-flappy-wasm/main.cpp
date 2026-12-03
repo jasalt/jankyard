@@ -1,9 +1,12 @@
 /* Browser entrypoint. Mirrors jank's generated static AOT main (aot/processor.cpp
  * gen_entrypoint), except that the blocking -main loop is replaced by one
- * web/frame! call per animation frame. */
+ * web/frame! call per animation frame. With -DDESKTOP_MAIN (MAIN=desktop ./build,
+ * linked with -sASYNCIFY) it calls the example's own -main instead, which yields
+ * to the browser inside WindowShouldClose. */
 #include <emscripten.h>
 #include <gc/gc.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 using jank_object_ref = void *;
@@ -48,6 +51,33 @@ namespace
     gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
     ++gcs;
   }
+
+#ifdef DESKTOP_MAIN
+  /* -main is suspended inside WindowShouldClose, so its wasm locals hold live
+   * objects (between draw-frame! and the (def global-state ...), the new state
+   * is held only there). emscripten_scan_registers unwinds the wasm stack with
+   * Asyncify and passes the spilled locals as a linear-memory range. Asyncify
+   * packs them at 4-byte alignment, but BDWGC reads 8-byte words, so half of the
+   * pointers would be missed. Two copies, one shifted by 4 bytes, put every
+   * pointer on a word boundary; the buffers are static data, already a root. */
+  alignas(8) char spill[2][64 << 10];
+
+  void collect_with_locals(void *begin, void *end)
+  {
+    auto const n{ static_cast<size_t>(static_cast<char *>(end) - static_cast<char *>(begin)) };
+    if(n + 4 > sizeof(spill[0]))
+    {
+      std::fprintf(stderr, "spilled locals too large: %zu bytes\n", n);
+      std::abort();
+    }
+    std::memcpy(spill[0], begin, n);
+    std::memcpy(spill[1] + 4, begin, n);
+    asm volatile("" : : "r"(spill) : "memory"); /* only the collector reads them */
+    collect_if_needed();
+    std::memset(spill[0], 0, n);
+    std::memset(spill[1] + 4, 0, n);
+  }
+#endif
 
   void call_web(char const *name)
   {
@@ -151,6 +181,26 @@ void GC_CALLBACK quiet_warn(char const *msg, GC_word arg)
   }
 }
 
+#ifdef DESKTOP_MAIN
+EM_ASYNC_JS(void, next_animation_frame, (), { await new Promise(requestAnimationFrame); });
+
+/* Linked with --wrap=WindowShouldClose: -main's loop condition, once per frame.
+ * raylib's web version yields with emscripten_sleep(12), a timer; waiting for
+ * the next animation frame paces the loop like emscripten_set_main_loop does. */
+extern "C" bool __wrap_WindowShouldClose()
+{
+  if(GC_get_bytes_since_gc() >= GC_THRESHOLD)
+  {
+    emscripten_scan_registers(collect_with_locals);
+  }
+  next_animation_frame();
+  return false;
+}
+
+extern "C" jank_object_ref jank_parse_command_line_args(int, char const * const *);
+extern "C" jank_object_ref jank_call2(jank_object_ref, jank_object_ref, jank_object_ref);
+#endif
+
 int main(int argc, char const **argv)
 {
   /* Emscripten BDWGC has DATASTART == DATAEND; desktop finds the data segment itself. */
@@ -158,16 +208,34 @@ int main(int argc, char const **argv)
   GC_set_warn_proc(quiet_warn);
   GC_add_roots(&__global_base, &__heap_base);
   GC_disable();
-  return jank_init_static(argc, argv, true, [](int, char const **) {
+  return jank_init_static(argc, argv, true, [](int const argc, char const **argv) {
     jank_load_clojure_core();
     jank_module_set_loaded("clojure.core");
     jank_module_register("org.jank-lang.example.flappy-bird",
                          &jank_load_org_jank_lang_example_flappy_bird);
     jank_module_register(web_ns, &jank_load_org_jank_lang_example_flappy_bird_web);
     jank_load_org_jank_lang_example_flappy_bird_web();
+#ifdef DESKTOP_MAIN
+    /* Same as jank's generated main: (apply -main args), after the metadata trim. */
+    call_web("minimize-var-meta!");
+    collect_if_needed();
+    try
+    {
+      jank_call2(jank_deref(jank_var_intern_c("clojure.core", "apply")),
+                 jank_deref(jank_var_intern_c("org.jank-lang.example.flappy-bird", "-main")),
+                 jank_parse_command_line_args(argc, argv));
+    }
+    catch(...)
+    {
+      jank::util::print_current_exception();
+    }
+#else
+    (void)argc;
+    (void)argv;
     call_web("init!");
     collect_if_needed();
     emscripten_set_main_loop(frame, 0, false);
+#endif
     return 0;
   });
 }

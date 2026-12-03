@@ -23,4 +23,4 @@ node web/test.mjs /path/to/chromium
 
 The build embeds Emscripten’s single-file module, the Slug asset and the generated shader hook in `index.html`. The parity test runs the same built module in Node, changes camera mid-trail, forces collection and checks all 432 coefficients against host `feedback.model`. The Chromium test opens the committed page via `file://` with SwiftShader and checks real rendering, pause, tail and reset. Neither test requires a dev server.
 
-Runtime investigations: [memory64](wasm/memory64.md), [collector roots](wasm/collector/README.md), [direct AOT arities](wasm/integration/README.md).
+Runtime investigations: [memory64](wasm/memory64.md), [collector roots](wasm/collector/README.md) (including [Asyncify local scanning](wasm/collector/README.md#asyncify-local-scanning-on-wasm64)), [direct AOT arities](wasm/integration/README.md).

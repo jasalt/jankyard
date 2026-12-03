@@ -1,5 +1,5 @@
 // Chromium smoke test via DevTools with real input: menu click, Space, P, ENTER.
-// Usage: node test.mjs [/path/to/chromium]   (Node >= 22, no npm dependencies)
+// Usage: [PAGE=desktop-main.html] node test.mjs [/path/to/chromium]   (Node >= 22, no npm dependencies)
 import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const profile = await mkdtemp(`${tmpdir()}/janky-`);
 const chrome = spawn(process.argv[2] || 'chromium', ['--headless', '--no-sandbox',
   '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-dev-shm-usage',
-  `--user-data-dir=${profile}`, '--remote-debugging-port=0', `file://${here}/index.html`], { stdio: 'ignore' });
+  `--user-data-dir=${profile}`, '--remote-debugging-port=0', `file://${here}/${process.env.PAGE || 'index.html'}`], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MENU = 0, PLAYING = 1, PAUSED = 2, OVER = 3;
 let ws;

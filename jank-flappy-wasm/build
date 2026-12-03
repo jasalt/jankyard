@@ -115,11 +115,16 @@ e=$(dirname "$(find "$t/emit" -name flappy_bird.cpp)")
 em++ "${jf[@]}" -I"$rl" "${rg[@]}" -c "$e/flappy_bird.cpp" -o "$t/app_flappy_bird.o"
 em++ "${jf[@]}" -I"$rl" -c "$e/flappy_bird/web.cpp" -o "$t/app_web.o"
 # GC_THRESHOLD=0 collects after every frame (stress check of the between-frame root set).
-em++ "${jf[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -c main.cpp -o "$t/app_main.o"
+# MAIN=desktop runs the example's own -main, suspended each frame with Asyncify.
+main=() link=() out=index.html
+if [[ ${MAIN:-} == desktop ]]; then
+  main=(-DDESKTOP_MAIN) link=(-sASYNCIFY -sASYNCIFY_STACK_SIZE=1MB -Wl,--wrap=WindowShouldClose) out=desktop-main.html
+fi
+em++ "${jf[@]}" "${main[@]}" ${GC_THRESHOLD:+-DGC_THRESHOLD=$GC_THRESHOLD} -c main.cpp -o "$t/app_main.o"
 
-em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
+em++ -m64 -O2 "$o"/*.o "$t"/app_*.o "$GC_LIB" "${link[@]}" -fexceptions -sUSE_GLFW=3 -sENVIRONMENT=web \
   -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=4MB -sSINGLE_FILE -sSINGLE_FILE_BINARY_ENCODE=0 \
   -sEXPORTED_FUNCTIONS=_main,_jank_gc_stats,_jank_gc_allocated,_jank_test_state -sEXPORTED_RUNTIME_METHODS=UTF8ToString \
-  --shell-file shell.html -o index.html
+  --shell-file shell.html -o "$out"
 cmp "$example" "$t/src/org/jank_lang/example/flappy_bird.jank"
-echo "index.html: unmodified $example"
+echo "$out: unmodified $example"
