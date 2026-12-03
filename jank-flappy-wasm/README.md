@@ -109,6 +109,24 @@ The fps and slowest frame matched (60.2 fps, 16.8 ms). The spill build collects 
 
 **Incremental variant:** `MAIN=spill INCREMENTAL=1 ./build` adds `GC_enable_incremental()` (default dirty bits, so no write barriers needed). Interleaved A/B, Chromium 153: max stopped pause drops from 10–15 ms to **2.3–2.9 ms**, still 60 fps, at +50–90 ms startup and slightly more heap growth. On the stress probe it's also 20–30% faster overall (4.8–5.1 s vs 6.2–6.9 s). The explicit-dirty-bit mode (`GC_set_manual_vdb_allowed(1)`) is **not usable** without write barriers: it hangs jank during core load because jank's C++ runtime mutates pointers behind the incremental marker. See the [probe details](probes/#incremental-marking-what-works-what-doesnt).
 
+## Build option: incremental slices between frames, without spill
+
+`MAIN=incremental ./build` writes `incremental.html`. It needs **no patched Binaryen** and uses the normal `web.jank` frame driver. GC remains disabled during `frame!`; marking advances with `GC_collect_a_little()` at frame boundaries, and the driver briefly enables GC every 120 frames to finish the cycle. Default VDB makes this correct without write barriers. `GC_SLICE_MS`, `GC_SLICE_RATE` and `GC_SLICE_FINISH` override the 1 ms initial-mark limit, marking rate of 2000 and finish interval.
+
+Three interleaved comparisons, using the tested `rate=2000, finish=120` configuration:
+
+| | default | incremental slices |
+|---|---:|---:|
+| full test | passes | 3/3, plus 1/1 `GC_THRESHOLD=0` |
+| page | 6,913,041 bytes (1,491,236 gz) | 6,913,949 bytes (1,491,741 gz) |
+| frame rate / slowest frame | 60.2 fps / 16.8 ms | 60.2 fps / 16.8 ms |
+| heap after test | 52.6 MB | 94.8 MB |
+| collections | 10 complete | 3 cycles in 384–385 slices |
+| maximum collection or complete slice call | 4.3–5.3 ms | 4.2–7.2 ms |
+| total measured GC time | 27.5–31.8 ms | 24.1–38.0 ms |
+
+The stress run completed four cycles in 535 slices, with a 5.5 ms maximum slice. Startup had no consistent difference. **This gives no useful pause improvement and retains more memory, so it is not the default.** A naive one-call-per-frame version simply finished each whole collection; spreading cycles required the more elaborate disabled-marking/enabled-finish driver and still did not win. See the [configuration results](probes/#between-frame-incremental-slices-without-spill).
+
 ## Measured (Chromium 153, headless SwiftShader, this machine)
 
 | | value |
@@ -136,6 +154,7 @@ node test.mjs /path/to/chromium
 TOUCH=1 node test.mjs /path/to/chromium   # tap New game, fly by touch, tap after a crash
 GC_THRESHOLD=0 ./build && node test.mjs /path/to/chromium   # stress: collect every frame
 MAIN=desktop ./build && PAGE=desktop-main.html node test.mjs /path/to/chromium  # the example's own -main
+MAIN=incremental ./build && PAGE=incremental.html node test.mjs /path/to/chromium  # slices between frames
 EM_BINARYEN_ROOT=... MAIN=spill ./build && PAGE=spill-main.html node test.mjs /path/to/chromium  # GC inside frame!
 ```
 

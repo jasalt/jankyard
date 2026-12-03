@@ -45,6 +45,12 @@ namespace
   double gc_ms{}, gc_max_ms{};
   unsigned gcs{};
 
+#ifdef SLICE_GC
+  unsigned gc_slices{}, gc_cycles{}, gc_slice_in_cycle{};
+  double gc_slice_ms{}, gc_slice_max_ms{};
+  bool gc_in_progress{};
+#endif
+
   /* Optimized wasm keeps pointers in locals that BDWGC cannot scan, so the
    * collector stays disabled while jank code runs. Between frames no jank frame
    * is live: everything reachable hangs off static data (__rt_ctx, Var slots,
@@ -53,7 +59,53 @@ namespace
   {
 #ifdef SPILL_MAIN
     return; /* BDWGC collects on its own */
-#endif
+#elif defined(SLICE_GC)
+    if(!gc_in_progress && GC_get_bytes_since_gc() < GC_THRESHOLD)
+    {
+      return;
+    }
+    auto const t0{ emscripten_get_now() };
+    auto const gc_no_before{ GC_get_gc_no() };
+    if(!gc_in_progress)
+    {
+      /* Start needs GC enabled. With the 1 ms initial-mark limit this normally
+       * leaves a cycle in progress; a small cycle may finish immediately. */
+      GC_enable();
+      GC_start_incremental_collection();
+      GC_disable();
+      gc_in_progress = GC_get_gc_no() == gc_no_before;
+      gc_slice_in_cycle = 0;
+    }
+    else
+    {
+      ++gc_slice_in_cycle;
+      if(gc_slice_in_cycle < GC_SLICE_FINISH)
+      {
+        /* GC_dont_gc suppresses the stopped-mark phase: this call only advances
+         * incremental marking. Enabling every frame would repeatedly restart
+         * stopped marking and either finish the whole cycle or make no progress. */
+        (void)GC_collect_a_little();
+      }
+      else
+      {
+        /* Attempts=0 makes the stopped phase finish rather than time out. If
+         * mark_some still has work, this returns in progress and we retry the
+         * next frame. Until then, earlier slices have reduced the final mark. */
+        GC_enable();
+        gc_in_progress = GC_collect_a_little() != 0;
+        GC_disable();
+        if(!gc_in_progress)
+        {
+          gc_slice_in_cycle = 0;
+        }
+      }
+    }
+    gc_cycles += GC_get_gc_no() - gc_no_before;
+    auto const dt{ emscripten_get_now() - t0 };
+    gc_slice_ms += dt;
+    gc_slice_max_ms = dt > gc_slice_max_ms ? dt : gc_slice_max_ms;
+    ++gc_slices;
+#else
     if(GC_get_bytes_since_gc() < GC_THRESHOLD)
     {
       return;
@@ -66,12 +118,14 @@ namespace
     gc_ms += dt;
     gc_max_ms = dt > gc_max_ms ? dt : gc_max_ms;
     ++gcs;
+#endif
   }
 
 #ifdef SPILL_MAIN
-  /* MAIN=spill: Binaryen --spill-pointers stores live pointer locals on the C
-   * stack around every call, so BDWGC may collect at any allocation, also
-   * inside frame!. Time its pauses for jank_gc_stats. */
+  /* Binaryen --spill-pointers stores live pointer locals on the C stack around
+   * every call, so BDWGC may collect at any allocation, also inside frame!.
+   * These events do not cover ordinary incremental cycles; SLICE_GC therefore
+   * counts GC_get_gc_no transitions and times its complete calls instead. */
   double gc_t0{};
   void GC_CALLBACK on_gc(GC_EventType e)
   {
@@ -197,6 +251,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE GC_word jank_gc_allocated()
 
 extern "C" EMSCRIPTEN_KEEPALIVE char const *jank_gc_stats()
 {
+#ifdef SLICE_GC
+  static char buf[256];
+  std::snprintf(buf,
+                sizeof(buf),
+                "heap=%zu free=%zu cycles=%u slices=%u slice_avg_ms=%.2f slice_max_ms=%.2f slice_total_ms=%.1f",
+                GC_get_heap_size(),
+                GC_get_free_bytes(),
+                gc_cycles,
+                gc_slices,
+                gc_slices ? gc_slice_ms / gc_slices : 0.0,
+                gc_slice_max_ms,
+                gc_slice_ms);
+#else
   static char buf[160];
   std::snprintf(buf,
                 sizeof(buf),
@@ -206,6 +273,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE char const *jank_gc_stats()
                 gcs,
                 gcs ? gc_ms / gcs : 0.0,
                 gc_max_ms);
+#endif
   return buf;
 }
 
@@ -246,12 +314,23 @@ int main(int argc, char const **argv)
   GC_add_roots(&__global_base, &__heap_base);
 #ifdef SPILL_MAIN
   GC_set_on_collection_event(on_gc);
-  #ifdef INCREMENTAL_GC
-    /* DEFAULT_VDB incremental: correct without write barriers because every
-     * heap page is considered dirty; cycles interleave with allocations. */
-    GC_enable_incremental();
+#endif
+#ifdef INCREMENTAL_GC
+  /* DEFAULT_VDB incremental: correct without write barriers because every
+   * heap page is considered dirty. SPILL_MAIN slices at allocations;
+   * SLICE_GC advances a cycle explicitly at frame boundaries. */
+  GC_enable_incremental();
+  #ifdef SLICE_GC
+    /* The default 15 ms limit lets a 3-5 ms stopped mark finish the whole
+     * cycle in one slice. Cap it and defer the forced final attempt, or this
+     * mode degenerates to ordinary between-frame collection. Not a hard
+     * real-time bound: BDWGC checks the clock periodically. */
+    GC_set_time_limit(GC_SLICE_TIME_LIMIT);
+    GC_set_rate(GC_SLICE_RATE);
+    GC_set_max_prior_attempts(0); /* finish when the driver enables a slice */
   #endif
-#else
+#endif
+#ifndef SPILL_MAIN
   GC_disable();
 #endif
   return jank_init_static(argc, argv, true, [](int const argc, char const **argv) {

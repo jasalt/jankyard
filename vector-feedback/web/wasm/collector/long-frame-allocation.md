@@ -70,5 +70,6 @@ between-frame collector then remains safe. This keeps the smaller page, faster
 startup and unpatched toolchain.
 
 Spill-based collection is mainly for computations that cannot practically be
-divided. A separate experiment drives incremental slices between frames
-without spilling; see the [flappy-bird GC section](../../../../jank-flappy-wasm/README.md#garbage-collection-what-is-rooted-and-why-it-is-safe).
+divided. Driving incremental slices between frames without spilling also
+passed, but retained more memory without improving pauses; see the
+[between-frame slice results](../../../../jank-flappy-wasm/probes/#between-frame-incremental-slices-without-spill).

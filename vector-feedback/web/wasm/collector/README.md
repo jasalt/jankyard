@@ -71,6 +71,8 @@ For a concrete workload that cannot wait for a frame boundary, and the choice be
 
 **Incremental marking** on top of the spill build: default-VDB incremental (`GC_enable_incremental()`, every page dirty so no barriers needed) cuts the worst stopped pause on the game from ~10–15 ms to ~2.5 ms and is 20–30% faster overall on the stress probe. True explicit-dirty-bit incremental (`GC_set_manual_vdb_allowed(1)`) **corrupts jank during core load** — the runtime mutates pointers behind the marker with no write barriers — so that mode is blocked until barriers exist. See the [probe](../../../../jank-flappy-wasm/probes/#incremental-marking-what-works-what-doesnt).
 
+Driving default-VDB slices **between frames without spill** also passed, including a collect-every-frame stress run, but did not improve the shipping build: the balanced configuration used 94.8 MB versus 52.6 MB and its maximum slice was 4.2–7.2 ms versus 4.3–5.3 ms for full collection. Naive slicing either finished whole cycles or never completed one. See the [configuration results](../../../../jank-flappy-wasm/probes/#between-frame-incremental-slices-without-spill).
+
 ## Which references need roots?
 
 WasmGC traces engine-managed references; BDWGC scans registered linear memory. Neither treats an i64 in a WasmGC struct as an edge into the Jank heap. The [two-module Node probe](../../../../jank-flappy-wasm/probes/) uses real Jank C API values:

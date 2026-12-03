@@ -105,6 +105,28 @@ Why `manual` hangs: with explicit dirty bits, only `GC_dirty()`/`GC_end_stubborn
 
 - The public `GC_set_on_collection_event` only brackets each cycle's *stopped* phase, so incremental slices between events are invisible to it. "Max stopped pause" is exactly what is measured; total GC wall time per cycle is not exposed. The 4.8 s vs 6.9 s total-runtime improvement is the honest whole-cycle signal.
 - True `MANUAL_VDB` (only actually-dirty pages rescanned) is the right next step for efficiency, but it **requires real write barriers** at every jank store. Candidate implementation: a Binaryen pass inserting a `GC_dirty` import after pointer stores, or C++-level barriers in immer/box code. Until that exists, `manual` mode is a proven-corrupt configuration.
+
+### Between-frame incremental slices without spill
+
+`MAIN=incremental` tests whether the shipping build can divide its collections across frames without any Binaryen patch. The frame-boundary root invariant is unchanged. Two implementation details were necessary:
+
+- With the default 15 ms stopped-mark limit, each `GC_collect_a_little()` finished the game's entire 3–5 ms collection. Ten calls produced ten collections: no spreading.
+- A 1 ms limit with up to 1000 stopped-mark attempts produced short calls but **zero completed cycles** in the 10-second test. Enabling GC every frame repeatedly restarted stopped marking. The final driver marks with `GC_dont_gc` set, then enables GC periodically to finish. It counts cycles by `GC_get_gc_no()` transitions because collection events omit ordinary incremental cycles.
+
+Configuration sweep, one Chromium run each; `rate` is BDWGC's `GC_set_rate`, `finish` is how often the driver enables a finishing slice:
+
+| Configuration | Cycles / slices | Heap | Maximum complete slice | Total slice time |
+|---|---:|---:|---:|---:|
+| naive default 15 ms, enabled every frame | 10 / 10 | 52.8 MB | 5.6 ms | 31.5 ms |
+| 1 ms, rate 10, 1000 retries | 0 / 533 | 220.4 MB | 1.0 ms | 2.4 ms |
+| 1 ms, rate 100, 1000 retries | 0 / 531 | 220.4 MB | 1.3 ms | 7.0 ms |
+| 1 ms, rate 1000, 1000 retries | 0 / 534 | 220.8 MB | 3.6 ms | 84.2 ms |
+| disabled marking, rate 1000, finish 60 | 4 / 314 | 78.0 MB | 8.3 ms | 59.7 ms |
+| disabled marking, rate 2000, finish 60 | 5 / 329 | 69.6 MB | 6.6 ms | 46.4 ms |
+| disabled marking, rate 2000, finish 120 | 3 / 384 | 94.8 MB | 5.2 ms | 32.2 ms |
+| disabled marking, rate 2000, finish 240 | 1 / 495 | 136.7 MB | 4.4 ms | 14.1 ms |
+
+Rates 10 and 100 also completed no cycles with the disabled-marking driver at finish 60. Rate 2000 and finish 120 was selected for three direct comparisons with the default: it passed 3/3 plus a `GC_THRESHOLD=0` run, but maximum slice time was 4.2–7.2 ms versus 4.3–5.3 ms for ordinary full collections, and heap was 94.8 versus 52.6 MB. Longer cycles reduce GC work only by retaining more garbage. **No configuration improved the shipping build's pause/memory balance; it remains the default.**
 - **Patched toolchain.** Needs a rebuilt `wasm-opt`. Not offered upstream from here.
 
 ## Compatibility checks

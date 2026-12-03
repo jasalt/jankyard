@@ -121,9 +121,16 @@ em++ "${jf[@]}" -I"$rl" "${rg[@]}" -c "$e/flappy_bird.cpp" -o "$t/app_flappy_bir
 em++ "${jf[@]}" -I"$rl" -c "$e/flappy_bird/web.cpp" -o "$t/app_web.o"
 # GC_THRESHOLD=0 collects after every frame (stress check of the between-frame root set).
 # MAIN=desktop runs the example's own -main, suspended each frame with Asyncify.
+# MAIN=incremental advances default-VDB incremental GC between frames, no spill pass.
 main=() link=(-Wl,--wrap=IsKeyDown -Wl,--wrap=IsKeyPressed) out=index.html
 if [[ ${MAIN:-} == desktop ]]; then
   main=(-DDESKTOP_MAIN) link+=(-sASYNCIFY -sASYNCIFY_STACK_SIZE=1MB -Wl,--wrap=WindowShouldClose) out=desktop-main.html
+elif [[ ${MAIN:-} == incremental ]]; then
+  # No spill pass: frame! runs with GC disabled, then one incremental slice runs
+  # at the frame boundary where the same root invariant as the default holds.
+  main=(-DINCREMENTAL_GC -DSLICE_GC -DGC_SLICE_TIME_LIMIT=${GC_SLICE_MS:-1}
+        -DGC_SLICE_RATE=${GC_SLICE_RATE:-2000} -DGC_SLICE_FINISH=${GC_SLICE_FINISH:-120})
+  out=incremental.html
 elif [[ ${MAIN:-} == spill ]]; then
   # Experimental: BDWGC collects at any allocation, also inside frame!. Binaryen's
   # --spill-pointers (needs probes/binaryen-spill-pointers-wasm64.patch, via
