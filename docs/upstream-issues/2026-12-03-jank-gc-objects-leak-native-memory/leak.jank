@@ -1,0 +1,11 @@
+(ns leak
+  (:include "gc/gc.h" "malloc.h"))
+
+(defn malloc-mib [] (/ (cpp/.-uordblks (cpp/mallinfo2)) 1048576.0))
+(defn heap-mib [] (/ (cpp/GC_get_heap_size) 1048576.0))
+
+(defn -main [& _]
+  (doseq [round (range 4)]
+    (dotimes [i 50000] (ex-info "boom" {:i i}))
+    (dotimes [_ 4] (cpp/GC_gcollect))
+    (println "after" (* 50000 (inc round)) "ex-info: malloc MiB" (malloc-mib) "GC heap MiB" (heap-mib))))

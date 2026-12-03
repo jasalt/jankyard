@@ -1,0 +1,22 @@
+(ns refin
+  (:include "gc/gc.h" "malloc.h" "jank/runtime/obj/re_pattern.hpp" "cpptrace/cpptrace.hpp" "jank/runtime/obj/exception_info.hpp"))
+
+;; Workaround: run the C++ destructor when BDWGC finds the object unreachable.
+(cpp/raw "template <typename T>
+inline jank::runtime::object_ref refin_finalized(jank::runtime::object_ref o) {
+  GC_register_finalizer_no_order(jank::runtime::detail::as_pointer(o.raw()),
+    [](void *p, void *) { static_cast<T *>(p)->~T(); }, nullptr, nullptr, nullptr);
+  return o;
+}
+inline jank::runtime::object_ref refin_pattern(jank::runtime::object_ref o) { return refin_finalized<jank::runtime::obj::re_pattern>(o); }
+inline jank::runtime::object_ref refin_ex(jank::runtime::object_ref o) { return refin_finalized<jank::runtime::obj::exception_info>(o); }")
+
+(defn malloc-mib [] (/ (cpp/.-uordblks (cpp/mallinfo2)) 1048576.0))
+
+(defn -main [& _]
+  (doseq [round (range 4)]
+    (dotimes [i 50000]
+      (cpp/refin_pattern (re-pattern (str "a" i "b+")))
+      (cpp/refin_ex (ex-info "boom" {:i i})))
+    (dotimes [_ 4] (cpp/GC_gcollect) (cpp/GC_invoke_finalizers))
+    (println "after" (* 50000 (inc round)) "re-pattern + ex-info, finalized: malloc MiB" (malloc-mib))))
